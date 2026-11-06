@@ -7,12 +7,23 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { test } from "node:test";
+
+/** Resolve the installed pinned packer once, before replacing registry/upload clients. */
+const pnpmLookup = spawnSync(
+  "pnpm",
+  ["exec", "node", "-p", "process.env.npm_execpath"],
+  { encoding: "utf8" },
+);
+assert.equal(pnpmLookup.status, 0, pnpmLookup.stdout + pnpmLookup.stderr);
+const realPnpm = pnpmLookup.stdout.trim();
+assert.match(realPnpm, /\.(?:cjs|mjs|js)$/);
 
 /** JSON fixture outputs remain untrusted until their dictionary shape is checked. */
 function record(value: unknown): Record<string, unknown> {
@@ -31,6 +42,7 @@ async function fixture(
   try {
     for (const path of [
       "bin",
+      "uploads",
       ".changeset",
       ".github/workflows",
       "packages/example",
@@ -78,9 +90,12 @@ async function fixture(
       }),
     );
     await symlink(resolve("node_modules"), join(root, "node_modules"));
+    // Only local packing is delegated to real tools. Registry reads and every
+    // upload stay fake; source uploads use real npm pack as an archive oracle.
     const fake = `#!${process.execPath}
-import { appendFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { basename, dirname, join } from 'node:path';
 const command = basename(process.argv[1] ?? '');
 const args: string[] = process.argv.slice(2);
 appendFileSync(process.env.FIXTURE_CALLS ?? '', JSON.stringify({command, args, cwd:process.cwd()}) + '\\n');
@@ -89,11 +104,52 @@ if (command === 'pnpm') {
   else if (args[0] === 'info') {
     const versions: unknown = JSON.parse(process.env.FIXTURE_VERSIONS ?? '[]');
     console.log(JSON.stringify({versions, 'dist-tags': {latest: '0.1.0'}}));
+  } else if (args[0] === 'pack') {
+    if (process.env.FAIL_PACK === basename(process.cwd())) process.exit(96);
+    if (process.env.RAW_PACK === basename(process.cwd())) {
+      const destination = args[args.indexOf('--out') + 1];
+      if (!destination) process.exit(89);
+      mkdirSync(dirname(destination), {recursive:true});
+      const result = spawnSync('npm', ['pack','--offline','--ignore-scripts','--json','--pack-destination',dirname(destination)], {encoding:'utf8', env:{...process.env, PATH:process.env.ORIGINAL_PATH}});
+      if (result.status !== 0) process.exit(88);
+      const listing: unknown = JSON.parse(result.stdout);
+      const first: unknown = Array.isArray(listing) ? listing[0] : undefined;
+      if (typeof first !== 'object' || first === null || !('filename' in first) || typeof first.filename !== 'string') process.exit(87);
+      copyFileSync(join(dirname(destination), first.filename), destination);
+      process.exit(0);
+    }
+    const result = spawnSync(process.execPath, [process.env.REAL_PNPM_CLI ?? '', ...args], {stdio:'inherit'});
+    if (result.status !== 0) process.exit(result.status ?? 95);
+    if (process.env.CORRUPT_PACK === basename(process.cwd())) {
+      const path = args[args.indexOf('--out') + 1];
+      if (!path) process.exit(94);
+      writeFileSync(path, 'malformed archive');
+    }
   } else process.exit(97);
 } else if (command === 'npm') {
   if (args[0] === '--version') console.log(process.env.NPM_VERSION ?? '11.6.2');
-  else if (args[0] === 'publish') { if (process.env.FAIL_PUBLISH) process.exit(1); }
-  else process.exit(98);
+  else if (args[0] === 'publish') {
+    const uploadDir = process.env.FIXTURE_UPLOADS ?? '';
+    const destination = join(uploadDir, basename(process.cwd()) + '.tgz');
+    mkdirSync(uploadDir, {recursive:true});
+    if (args[1]?.endsWith('.tgz')) copyFileSync(args[1], destination);
+    else {
+      // Oracle for the old source-directory path, never a compatibility uploader.
+      const output = join(uploadDir, 'native-' + basename(process.cwd()));
+      mkdirSync(output, {recursive:true});
+      const result = spawnSync('npm', ['pack','--offline','--ignore-scripts','--json','--pack-destination',output], {encoding:'utf8', env:{...process.env, PATH:process.env.ORIGINAL_PATH}});
+      if (result.status !== 0) { console.error(result.stderr); process.exit(93); }
+      const listing: unknown = JSON.parse(result.stdout);
+      if (!Array.isArray(listing)) process.exit(92);
+      const first: unknown = listing[0];
+      if (typeof first !== 'object' || first === null || !('filename' in first) || typeof first.filename !== 'string') process.exit(91);
+      copyFileSync(join(output, first.filename), destination);
+    }
+    const manifest = spawnSync('tar', ['-xOf', destination, 'package/package.json'], {encoding:'utf8'});
+    if (manifest.status !== 0) process.exit(90);
+    writeFileSync(destination + '.json', manifest.stdout);
+    if (process.env.FAIL_PUBLISH) process.exit(1);
+  } else process.exit(98);
 } else process.exit(99);
 `;
     for (const command of ["npm", "pnpm"]) {
@@ -104,7 +160,16 @@ if (command === 'pnpm') {
     }
     await run(root, {
       ...process.env,
-      PATH: join(root, "bin"),
+      PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}`,
+      ORIGINAL_PATH: process.env.PATH,
+      REAL_PNPM_CLI: realPnpm,
+      FIXTURE_UPLOADS: join(root, "uploads"),
+      npm_config_offline: "true",
+      npm_config_cache: join(root, ".cache/npm"),
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+      npm_config_update_notifier: "false",
+      pnpm_config_offline: "true",
       FIXTURE_CALLS: join(root, "calls.jsonl"),
       FIXTURE_VERSIONS: '["0.0.1"]',
       GITHUB_ACTIONS: "true",
@@ -203,14 +268,36 @@ await test("real installed publish-plan orders unpublished packages; native npm 
       ".tmp/publish-plan.json",
     ]);
     assert.equal(published.status, 0, published.stdout + published.stderr);
-    assert.deepEqual(
-      await publications(root),
-      ["example", "dependent"].map((name) => ({
-        command: "npm",
-        args: ["publish", "--access", "public", "--tag", "latest"],
-        cwd: join(root, "packages", name),
-      })),
+    const uploaded = await publications(root);
+    assert.equal(uploaded.length, 2);
+    for (const [index, name] of ["example", "dependent"].entries()) {
+      const call = uploaded[index];
+      assert.ok(call && Array.isArray(call.args));
+      assert.equal(call.cwd, join(root, "packages", name));
+      assert.equal(call.args[0], "publish");
+      assert.equal(typeof call.args[1], "string");
+      assert.match(String(call.args[1]), /\.tgz$/);
+      assert.deepEqual(call.args.slice(2), [
+        "--access",
+        "public",
+        "--tag",
+        "latest",
+      ]);
+      const manifest = record(
+        JSON.parse(
+          await readFile(join(root, "uploads", `${name}.tgz.json`), "utf8"),
+        ),
+      );
+      assert.equal(manifest.name, name);
+      assert.equal(manifest.version, "0.1.0");
+    }
+    const preparedBefore = (await calls(root)).filter(
+      (call) =>
+        call.command === "pnpm" &&
+        Array.isArray(call.args) &&
+        call.args[0] === "pack",
     );
+    assert.equal(preparedBefore.length, 2);
     const rerun = invoke(
       root,
       { ...env, FIXTURE_VERSIONS: '["0.0.1","0.1.0"]' },
@@ -227,6 +314,15 @@ await test("real installed publish-plan orders unpublished packages; native npm 
     assert.equal(noOp.status, 0, noOp.stdout + noOp.stderr);
     assert.match(noOp.stdout, /already published; nothing to do/i);
     assert.deepEqual(await publications(root), before);
+    assert.deepEqual(
+      (await calls(root)).filter(
+        (call) =>
+          call.command === "pnpm" &&
+          Array.isArray(call.args) &&
+          call.args[0] === "pack",
+      ),
+      preparedBefore,
+    );
     context.diagnostic(
       `Real CLI plan: ${JSON.stringify(plan)}; rerun: ${noOp.stdout.trim()}; native npm calls: ${JSON.stringify(before)}`,
     );
@@ -318,6 +414,14 @@ for (const [name, plan] of Object.entries(invalidPlans)) {
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stderr, /invalid|unexpected|duplicate/i);
       assert.deepEqual(await publications(root), []);
+      assert.ok(
+        !(await calls(root)).some(
+          (call) =>
+            call.command === "pnpm" &&
+            Array.isArray(call.args) &&
+            call.args[0] === "pack",
+        ),
+      );
     });
   });
 }
@@ -349,6 +453,192 @@ await test("private or invalid source manifests cannot authorize a planned publi
       const result = invoke(root, env, "publish.ts", ["plan.json"]);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.deepEqual(await publications(root), []);
+      assert.ok(
+        !(await calls(root)).some(
+          (call) =>
+            call.command === "pnpm" &&
+            Array.isArray(call.args) &&
+            call.args[0] === "pack",
+        ),
+      );
     });
   }
+});
+
+/** A local consumer cannot borrow registry metadata or repair invalid workspace specs. */
+const workspaceRanges = new Map([
+  ["workspace:0.1.0", "0.1.0"],
+  ["workspace:*", "0.1.0"],
+  ["workspace:^", "^0.1.0"],
+  ["workspace:~", "~0.1.0"],
+]);
+for (const [range, expected] of workspaceRanges) {
+  await test(`prepared ${range} archive installs in a real offline npm consumer`, async (context) => {
+    await fixture(async (root, env) => {
+      const path = join(root, "packages/dependent/package.json");
+      const source = record(JSON.parse(await readFile(path, "utf8")));
+      await writeFile(
+        path,
+        JSON.stringify({ ...source, dependencies: { example: range } }),
+      );
+      const plan = invoke(root, env, "publishing.ts", ["plan"]);
+      assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+      const result = invoke(root, env, "publish.ts", [
+        ".tmp/publish-plan.json",
+      ]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const manifest = record(
+        JSON.parse(
+          await readFile(join(root, "uploads/dependent.tgz.json"), "utf8"),
+        ),
+      );
+      const consumer = join(root, "consumer");
+      const cache = join(consumer, ".cache/npm");
+      await mkdir(cache, { recursive: true });
+      assert.deepEqual(await readdir(cache), []);
+      await writeFile(
+        join(consumer, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0", private: true }),
+      );
+      const install = spawnSync(
+        "npm",
+        [
+          "install",
+          "--offline",
+          "--ignore-scripts",
+          "--workspaces=false",
+          "--no-audit",
+          "--no-fund",
+          join(root, "uploads/example.tgz"),
+          join(root, "uploads/dependent.tgz"),
+        ],
+        {
+          cwd: consumer,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            npm_config_offline: "true",
+            npm_config_cache: cache,
+            npm_config_audit: "false",
+            npm_config_fund: "false",
+            npm_config_update_notifier: "false",
+          },
+        },
+      );
+      context.diagnostic(
+        `Would-upload manifest: ${JSON.stringify(manifest)}; real empty-cache offline consumer exit ${String(install.status)}\n${install.stdout}${install.stderr}`,
+      );
+      assert.equal(install.status, 0, install.stdout + install.stderr);
+      assert.ok(record(manifest.dependencies).example === expected);
+      const installed = record(
+        JSON.parse(
+          await readFile(
+            join(consumer, "node_modules/dependent/package.json"),
+            "utf8",
+          ),
+        ),
+      );
+      assert.equal(record(installed.dependencies).example, expected);
+      assert.equal(
+        record(
+          JSON.parse(
+            await readFile(
+              join(consumer, "node_modules/example/package.json"),
+              "utf8",
+            ),
+          ),
+        ).version,
+        "0.1.0",
+      );
+      // Archives passed to npm are ephemeral; retained copies belong only to the fake uploader.
+      const published = await publications(root);
+      assert.equal(published.length, 2);
+      for (const call of published) {
+        assert.ok(Array.isArray(call.args) && typeof call.args[1] === "string");
+        await assert.rejects(readFile(call.args[1]), { code: "ENOENT" });
+      }
+    });
+  });
+}
+
+await test("a later archive with changed identity is rejected before uploading any package", async () => {
+  for (const override of [{ name: "unexpected" }, { version: "0.2.0" }]) {
+    await fixture(async (root, env) => {
+      const path = join(root, "packages/dependent/package.json");
+      const source = record(JSON.parse(await readFile(path, "utf8")));
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...source,
+          publishConfig: { access: "public", directory: "artifact" },
+        }),
+      );
+      await mkdir(join(root, "packages/dependent/artifact"));
+      await writeFile(
+        join(root, "packages/dependent/artifact/package.json"),
+        JSON.stringify({ name: "dependent", version: "0.1.0", ...override }),
+      );
+      await writeFile(
+        join(root, "plan.json"),
+        JSON.stringify({ version: 1, plan: [[example], [dependent]] }),
+      );
+      const result = invoke(root, env, "publish.ts", ["plan.json"]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /archive.*identity/i);
+      assert.deepEqual(await publications(root), []);
+      assert.deepEqual(await readdir(join(root, ".tmp")), []);
+    });
+  }
+});
+
+await test("packing failures and malformed archives clean up and never upload a partial plan", async () => {
+  for (const override of [
+    { FAIL_PACK: "dependent" },
+    { CORRUPT_PACK: "dependent" },
+    { RAW_PACK: "dependent" },
+  ]) {
+    await fixture(async (root, env) => {
+      await writeFile(
+        join(root, "plan.json"),
+        JSON.stringify({ version: 1, plan: [[example], [dependent]] }),
+      );
+      const result = invoke(root, { ...env, ...override }, "publish.ts", [
+        "plan.json",
+      ]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /pack|archive/i);
+      assert.deepEqual(await publications(root), []);
+      assert.deepEqual(await readdir(join(root, ".tmp")), []);
+    });
+  }
+});
+
+await test("native upload failure reports failure and removes every prepared archive", async () => {
+  await fixture(async (root, env) => {
+    await writeFile(
+      join(root, "plan.json"),
+      JSON.stringify({ version: 1, plan: [[example], [dependent]] }),
+    );
+    const result = invoke(
+      root,
+      { ...env, FAIL_PUBLISH: "true" },
+      "publish.ts",
+      ["plan.json"],
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /npm publication failed/i);
+    assert.equal((await publications(root)).length, 1);
+    const packs = (await calls(root)).filter(
+      (call) =>
+        call.command === "pnpm" &&
+        Array.isArray(call.args) &&
+        call.args[0] === "pack",
+    );
+    assert.equal(
+      packs.length,
+      2,
+      "all archives must be prepared before any upload",
+    );
+    assert.deepEqual(await readdir(join(root, ".tmp")), []);
+  });
 });
