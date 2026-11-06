@@ -1,4 +1,4 @@
-/** Real Changesets plans consume fake registry evidence; native npm is always a local fake. */
+/** Real plans and archives use local tools; registry transport and every npm upload are fake. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -24,6 +24,15 @@ const pnpmLookup = spawnSync(
 assert.equal(pnpmLookup.status, 0, pnpmLookup.stdout + pnpmLookup.stderr);
 const realPnpm = pnpmLookup.stdout.trim();
 assert.match(realPnpm, /\.(?:cjs|mjs|js)$/);
+const packerVersion = spawnSync(process.execPath, [realPnpm, "--version"], {
+  encoding: "utf8",
+});
+assert.equal(
+  packerVersion.status,
+  0,
+  packerVersion.stdout + packerVersion.stderr,
+);
+assert.equal(packerVersion.stdout.trim(), "11.28.10");
 
 /** JSON fixture outputs remain untrusted until their dictionary shape is checked. */
 function record(value: unknown): Record<string, unknown> {
@@ -33,7 +42,7 @@ function record(value: unknown): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value));
 }
 
-/** All subprocess clients are fixture-local; unexpected commands fail rather than forward. */
+/** Registry/upload clients are fixture-local; only local packing reaches real installed tools. */
 async function fixture(
   run: (root: string, env: NodeJS.ProcessEnv) => Promise<void>,
 ): Promise<void> {
@@ -344,7 +353,9 @@ await test("zero public packages produce a real empty plan and truthful no-op", 
     assert.deepEqual(await publications(root), []);
     assert.ok(
       !(await calls(root)).some(
-        (call) => Array.isArray(call.args) && call.args[0] === "info",
+        (call) =>
+          Array.isArray(call.args) &&
+          (call.args[0] === "info" || call.args[0] === "pack"),
       ),
     );
   });

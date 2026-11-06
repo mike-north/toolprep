@@ -1,10 +1,11 @@
 /**
  * Consume only the installed Changesets publish plan for this source workspace.
- * Validate the entire plan before native npm publishes any entry, preserving
- * dependency chunk order. Publication is an owner-dispatched main operation.
+ * Validate the entire plan, then prepare and inspect workspace-aware archives
+ * before native npm uploads any entry, preserving dependency chunk order.
+ * Publication is an owner-dispatched main operation.
  */
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readConfig } from "@changesets/config";
 import { readPreState } from "@changesets/pre";
@@ -15,9 +16,103 @@ import { assertOwnerDispatch, checkRuntime, record } from "./publishing.ts";
 interface Publication {
   readonly dir: string;
   readonly name: string;
+  readonly version: string;
   readonly access: "public" | "restricted";
   readonly tag: string;
 }
+
+/** An archive path is generated locally and remains bound to its validated source identity. */
+interface PreparedPublication extends Publication {
+  readonly archive: string;
+}
+
+/** Unresolved workspace protocols cannot appear in registry package metadata. */
+function containsWorkspaceProtocol(value: unknown): boolean {
+  if (typeof value === "string") {
+    return value.startsWith("workspace:");
+  }
+  if (typeof value === "object" && value !== null) {
+    const values: readonly unknown[] = Object.values(value);
+    return values.some(containsWorkspaceProtocol);
+  }
+  return false;
+}
+
+/** Inspect actual tarball metadata without extracting package files into the checkout. */
+async function validateArchive(release: PreparedPublication): Promise<void> {
+  if (!(await lstat(release.archive)).isFile()) {
+    throw new Error(`Invalid prepared archive: ${release.name}`);
+  }
+  const extracted = spawnSync(
+    "tar",
+    ["-xOf", release.archive, "package/package.json"],
+    { encoding: "utf8" },
+  );
+  if (extracted.error || extracted.status !== 0) {
+    throw new Error(
+      `Invalid prepared archive for ${release.name}: ${extracted.error?.message ?? extracted.stderr}`,
+    );
+  }
+  const manifest = record(JSON.parse(extracted.stdout));
+  if (
+    manifest.name !== release.name ||
+    manifest.version !== release.version ||
+    manifest.private === true
+  ) {
+    throw new Error(
+      `Prepared archive identity does not match source/plan: ${release.name}@${release.version}`,
+    );
+  }
+  if (containsWorkspaceProtocol(manifest)) {
+    throw new Error(
+      `Unresolved workspace protocol in prepared archive: ${release.name}`,
+    );
+  }
+  const config =
+    manifest.publishConfig === undefined ? {} : record(manifest.publishConfig);
+  if (
+    (config.access !== undefined && config.access !== release.access) ||
+    (config.tag !== undefined && config.tag !== release.tag)
+  ) {
+    throw new Error(
+      `Unexpected prepared archive publication configuration: ${release.name}`,
+    );
+  }
+}
+
+/**
+ * pnpm owns workspace-to-registry manifest conversion; npm owns OIDC upload.
+ * Finish every pack before inspecting all archives so a later packing lifecycle
+ * cannot silently alter an earlier artifact after it has already been checked.
+ */
+async function prepareArchives(
+  releases: readonly Publication[],
+  directory: string,
+): Promise<readonly PreparedPublication[]> {
+  const prepared: PreparedPublication[] = [];
+  for (const [index, release] of releases.entries()) {
+    const destination = join(directory, String(index));
+    await mkdir(destination);
+    const archive = join(destination, "package.tgz");
+    const packed = spawnSync("pnpm", ["pack", "--out", archive], {
+      cwd: release.dir,
+      encoding: "utf8",
+    });
+    if (packed.error || packed.status !== 0) {
+      throw new Error(
+        `Archive packing failed for ${release.name}: ${packed.error?.message ?? packed.stderr + packed.stdout}`,
+      );
+    }
+    prepared.push({ ...release, archive });
+  }
+  for (const release of prepared) {
+    await validateArchive(release);
+  }
+  return prepared;
+}
+
+/** One-run artifact storage is removed on preparation, validation and upload failures too. */
+let archiveDirectory: string | undefined;
 
 /** Full 0.x SemVer protects this boundary even when invoked outside package scripts. */
 function zeroVersion(value: unknown): value is string {
@@ -104,6 +199,7 @@ try {
       releases.push({
         dir: pkg.dir,
         name: release.name,
+        version: release.version,
         access,
         tag: release.tag,
       });
@@ -117,12 +213,23 @@ try {
     );
   } else {
     checkRuntime();
-    for (const release of releases) {
+    const temporary = join(workspace.rootDir, ".tmp");
+    await mkdir(temporary, { recursive: true });
+    archiveDirectory = await mkdtemp(join(temporary, "publish-archives-"));
+    const prepared = await prepareArchives(releases, archiveDirectory);
+    for (const release of prepared) {
       // This private repository cannot produce npm provenance attestations.
       // Native OIDC authentication is separate and needs no provenance flag.
       const result = spawnSync(
         "npm",
-        ["publish", "--access", release.access, "--tag", release.tag],
+        [
+          "publish",
+          release.archive,
+          "--access",
+          release.access,
+          "--tag",
+          release.tag,
+        ],
         { cwd: release.dir, stdio: "inherit" },
       );
       if (result.error) {
@@ -136,4 +243,8 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
+} finally {
+  if (archiveDirectory !== undefined) {
+    await rm(archiveDirectory, { recursive: true, force: true });
+  }
 }
