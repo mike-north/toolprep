@@ -320,3 +320,47 @@ for (const [name, declared] of Object.entries(invalidDeclarationRoutes)) {
     });
   });
 }
+
+await test("API rejects types conditions shadowed by an earlier runtime default", async () => {
+  await entrypointFixture(
+    { exports: { default: "./dist/index.js", types: "./dist/public.d.ts" } },
+    async (root, pkg) => {
+      await writeFile(
+        join(pkg, "api-extractor.json"),
+        JSON.stringify({
+          extends: "../../api-extractor-base.json",
+          mainEntryPointFilePath: "<projectFolder>/dist/public.d.ts",
+        }),
+      );
+      const result = api(root, "update");
+      assert.notEqual(
+        result.status,
+        0,
+        "types after default cannot establish the public declaration entrypoint",
+      );
+      assert.match(
+        result.stdout + result.stderr,
+        /types condition must precede/i,
+      );
+    },
+  );
+});
+
+await test("API rejects unsupported typesVersions instead of inferring an entrypoint", async () => {
+  for (const declared of [
+    { typesVersions: { "*": { "*": ["dist/public.d.ts"] } } },
+    {
+      types: "./dist/index.d.ts",
+      typesVersions: { "*": { "*": ["dist/public.d.ts"] } },
+    },
+  ]) {
+    await entrypointFixture(declared, async (root, pkg) => {
+      const result = api(root, "update");
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout + result.stderr, /unsupported typesVersions/i);
+      await assert.rejects(readFile(join(pkg, "api-report/example.api.md")), {
+        code: "ENOENT",
+      });
+    });
+  }
+});

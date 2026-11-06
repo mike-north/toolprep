@@ -3,8 +3,15 @@
  * inputs; Markdown is reproducible output. Neither requires a placeholder API.
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+} from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPackages } from "@manypkg/get-packages";
 import { Extractor, ExtractorConfig } from "@microsoft/api-extractor";
@@ -27,6 +34,141 @@ async function contents(root: string): Promise<Record<string, string>> {
   return result;
 }
 
+/** Dictionary checks keep manifest routing untrusted until its shape is known. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Only explicit package-local .d.ts paths are supported; no JS-to-types inference. */
+function declarationPath(value: unknown, root: string, source: string): string {
+  if (
+    typeof value !== "string" ||
+    !value.endsWith(".d.ts") ||
+    isAbsolute(value)
+  ) {
+    throw new Error(`${source} must declare a package-local .d.ts entrypoint`);
+  }
+  const path = resolve(root, value);
+  const local = relative(root, path);
+  if (local === ".." || local.startsWith(`..${sep}`)) {
+    throw new Error(
+      `${source} declaration entrypoint must stay inside its package`,
+    );
+  }
+  return path;
+}
+
+/**
+ * Collect explicit declaration routes without simulating TypeScript resolution.
+ * Every conditional branch must declare types or inherit a covering types route.
+ * Fallback arrays and runtime-only paths cannot establish that correspondence.
+ */
+function exportDeclarations(
+  value: unknown,
+  root: string,
+  covered = false,
+): string[] {
+  if (typeof value === "string") {
+    if (value.endsWith(".d.ts")) {
+      if (!value.startsWith("./")) {
+        throw new Error("exports declaration entrypoint must start with ./");
+      }
+      return [declarationPath(value, root, "exports")];
+    }
+    if (covered && value.startsWith("./")) {
+      return [];
+    }
+    throw new Error(
+      "Unsupported exports route: an explicit declaration entrypoint is required",
+    );
+  }
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    throw new Error(
+      "Unsupported exports declaration routing; expected explicit types conditions",
+    );
+  }
+  const declarations: string[] = [];
+  const hasTypes = "types" in value;
+  if (hasTypes) {
+    // Conditional exports are ordered. An earlier default/runtime route may
+    // shadow types, so it cannot certify correspondence without resolution.
+    if (Object.keys(value)[0] !== "types") {
+      throw new Error(
+        "The types condition must precede other export conditions",
+      );
+    }
+    if (typeof value.types !== "string" || !value.types.startsWith("./")) {
+      throw new Error("exports types must declare a ./ declaration entrypoint");
+    }
+    declarations.push(declarationPath(value.types, root, "exports types"));
+  }
+  for (const [condition, route] of Object.entries(value)) {
+    if (condition === "types") {
+      continue;
+    }
+    if (condition.startsWith(".") || condition.startsWith("types@")) {
+      throw new Error(
+        "Unsupported exports declaration routing in the single-entrypoint scaffold",
+      );
+    }
+    declarations.push(...exportDeclarations(route, root, covered || hasTypes));
+  }
+  return declarations;
+}
+
+/**
+ * One report may cover one explicit declaration file. Legacy aliases and every
+ * exports condition must agree; additional surfaces require separate reporting.
+ */
+async function declaredEntrypoint(
+  manifest: Record<string, unknown>,
+  root: string,
+): Promise<string> {
+  const declarations: string[] = [];
+  for (const field of ["types", "typings"]) {
+    if (field in manifest) {
+      declarations.push(declarationPath(manifest[field], root, field));
+    }
+  }
+  if ("typesVersions" in manifest) {
+    throw new Error(
+      "Unsupported typesVersions declaration routing in the single-entrypoint scaffold",
+    );
+  }
+  if ("exports" in manifest) {
+    let route: unknown = manifest.exports;
+    if (
+      isRecord(route) &&
+      Object.keys(route).some((key) => key.startsWith("."))
+    ) {
+      if (
+        Object.keys(route).some(
+          (key) => key !== "." && key !== "./package.json",
+        )
+      ) {
+        throw new Error(
+          "Multiple API entrypoints need explicit report configuration",
+        );
+      }
+      route = route["."];
+    }
+    declarations.push(...exportDeclarations(route, root));
+  }
+  const paths = new Set(
+    await Promise.all(declarations.map((path) => realpath(path))),
+  );
+  if (paths.size !== 1) {
+    throw new Error(
+      "Conflicting or missing declaration entrypoints in package manifest",
+    );
+  }
+  const [entrypoint] = paths;
+  if (entrypoint === undefined) {
+    throw new Error("Missing declaration entrypoint");
+  }
+  return entrypoint;
+}
+
 try {
   const mode = process.argv[2];
   if (process.argv.length !== 3 || (mode !== "check" && mode !== "update")) {
@@ -43,30 +185,18 @@ try {
     const manifest: unknown = JSON.parse(
       await readFile(join(pkg.dir, "package.json"), "utf8"),
     );
-    if (typeof manifest !== "object" || manifest === null) {
+    if (!isRecord(manifest)) {
       throw new Error("Invalid API package manifest");
     }
     if (
       !("types" in manifest) &&
       !("typings" in manifest) &&
-      !("exports" in manifest)
+      !("exports" in manifest) &&
+      !("typesVersions" in manifest)
     ) {
       continue;
     }
-    // This scaffold reports one declaration entrypoint per package. Refuse an
-    // additional exported surface instead of silently claiming the index covers it.
-    if (
-      "exports" in manifest &&
-      typeof manifest.exports === "object" &&
-      manifest.exports !== null &&
-      Object.keys(manifest.exports).some(
-        (key) => key.startsWith(".") && key !== "." && key !== "./package.json",
-      )
-    ) {
-      throw new Error(
-        `Multiple API entrypoints need explicit report configuration: ${pkg.packageJson.name}`,
-      );
-    }
+    const entrypoint = await declaredEntrypoint(manifest, pkg.dir);
     surfaces++;
     const path = join(pkg.dir, "api-extractor.json");
     const raw: unknown = JSON.parse(await readFile(path, "utf8"));
@@ -82,6 +212,13 @@ try {
       );
     }
     const config = ExtractorConfig.loadFileAndPrepare(path);
+    // Prepared config is authoritative for Extractor's actual input, including
+    // inherited tokens. Compare real files before either checking or updating.
+    if ((await realpath(config.mainEntryPointFilePath)) !== entrypoint) {
+      throw new Error(
+        `${path}: declaration entrypoint ${entrypoint} does not match prepared API Extractor entrypoint ${config.mainEntryPointFilePath}`,
+      );
+    }
     if (!config.apiReportEnabled || !config.docModelGenerationOptions) {
       throw new Error(
         `${path} must enable API reports and the documentation model`,
