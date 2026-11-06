@@ -1,0 +1,54 @@
+/** The shared responsibility contract changes only with an owner-ratified payload. */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+/** Pin the owner's canonical bytes, independently of the repository's local copy. */
+const canonicalDigest =
+  "70d3c639af497fdea72a40925c4c5048d24865c5e684f25f4a2aa47e55f100a2";
+
+/** Unique standalone fences delimit the payload without trimming its terminal newline. */
+function extractMap(instructions: string): string {
+  const begins = [...instructions.matchAll(/^<!-- ecosystem-map:begin -->$/gm)];
+  const ends = [...instructions.matchAll(/^<!-- ecosystem-map:end -->$/gm)];
+  assert.equal(begins.length, 1, "one standalone begin marker is required");
+  assert.equal(ends.length, 1, "one standalone end marker is required");
+  const begin = begins[0];
+  const end = ends[0];
+  assert.ok(begin && end);
+  const start = begin.index + begin[0].length + 1;
+  assert.ok(end.index > start, "the end marker must follow the payload");
+  return instructions.slice(start, end.index);
+}
+
+await test("the ecosystem map matches the owner's complete canonical bytes", async () => {
+  const instructions = await readFile("AGENTS.md", "utf8");
+  const payload = extractMap(instructions);
+  assert.ok(
+    payload.endsWith("\n"),
+    "the terminal newline belongs to the payload",
+  );
+  assert.equal(
+    createHash("sha256").update(payload).digest("hex"),
+    canonicalDigest,
+  );
+});
+
+await test("map extraction rejects missing, duplicate, inline, and reversed fences", () => {
+  const begin = "<!-- ecosystem-map:begin -->";
+  const end = "<!-- ecosystem-map:end -->";
+  const valid = `${begin}\npayload\n${end}\n`;
+  assert.equal(extractMap(valid), "payload\n");
+  for (const invalid of [
+    valid.replace(begin, ""),
+    valid.replace(end, ""),
+    `${begin}\n${valid}`,
+    `${valid}${end}\n`,
+    `inline ${valid}`,
+    valid.replace(end, `inline ${end}`),
+    `${end}\npayload\n${begin}\n`,
+  ]) {
+    assert.throws(() => extractMap(invalid), { name: "AssertionError" });
+  }
+});
