@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import {
+  copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -763,4 +765,89 @@ await test("G2 rejects whitespace and trailing line terminators in manifest vers
       );
     });
   }
+});
+
+await test("production version command synchronizes exact workspace dependency lock entries before frozen install", async (context) => {
+  await fixture("0.1.0", "minor", async (root) => {
+    const manifest: unknown = JSON.parse(
+      await readFile("package.json", "utf8"),
+    );
+    assert.ok(isRecord(manifest));
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ ...manifest, name: "fixture" }),
+    );
+    await mkdir(join(root, "scripts"));
+    await copyFile(
+      "scripts/check-release.ts",
+      join(root, "scripts/check-release.ts"),
+    );
+    await mkdir(join(root, "packages/dependent"));
+    await writeFile(
+      join(root, "packages/dependent/package.json"),
+      JSON.stringify({
+        name: "dependent",
+        version: "0.1.0",
+        dependencies: { example: "workspace:0.1.0" },
+      }),
+    );
+    // pnpm may rewrite its installation metadata. Copy the entire install, never
+    // link the fixture to the maintained workspace's mutable node_modules root.
+    await cp("node_modules", join(root, "node_modules"), { recursive: true });
+    const run = (args: readonly string[]) =>
+      spawnSync("pnpm", args, {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, CI: "true", npm_config_offline: "true" },
+      });
+    const initial = run([
+      "install",
+      "--lockfile-only",
+      "--offline",
+      "--ignore-scripts",
+    ]);
+    assert.equal(initial.status, 0, initial.stdout + initial.stderr);
+    const before = await readFile(join(root, "pnpm-lock.yaml"), "utf8");
+    assert.match(before, /specifier: workspace:0\.1\.0/);
+    const version = run(["version:packages"]);
+    assert.equal(version.status, 0, version.stdout + version.stderr);
+    context.diagnostic(
+      `Production version command:\n${version.stdout}${version.stderr}`,
+    );
+    const dependent: unknown = JSON.parse(
+      await readFile(join(root, "packages/dependent/package.json"), "utf8"),
+    );
+    assert.ok(isRecord(dependent) && isRecord(dependent.dependencies));
+    assert.equal(dependent.dependencies.example, "workspace:0.2.0");
+    assert.equal(dependent.version, "0.1.1");
+    const source: unknown = JSON.parse(
+      await readFile(join(root, "packages/example/package.json"), "utf8"),
+    );
+    assert.ok(isRecord(source));
+    assert.equal(source.version, "0.2.0");
+    assert.match(
+      await readFile(join(root, "packages/example/CHANGELOG.md"), "utf8"),
+      /0\.2\.0/,
+    );
+    assert.match(
+      await readFile(join(root, "packages/dependent/CHANGELOG.md"), "utf8"),
+      /0\.1\.1/,
+    );
+    // A fresh offline install proves the committed lock, without trusting an
+    // existing installation or allowing network resolution to repair metadata.
+    await rm(join(root, "node_modules"), { recursive: true, force: true });
+    const frozen = run([
+      "install",
+      "--frozen-lockfile",
+      "--offline",
+      "--ignore-scripts",
+    ]);
+    context.diagnostic(
+      `Frozen offline install:\n${frozen.stdout}${frozen.stderr}`,
+    );
+    assert.equal(frozen.status, 0, frozen.stdout + frozen.stderr);
+    const after = await readFile(join(root, "pnpm-lock.yaml"), "utf8");
+    assert.notEqual(after, before);
+    assert.match(after, /specifier: workspace:0\.2\.0/);
+  });
 });
