@@ -112,6 +112,7 @@ async function fixture(
         version: "0.0.0",
         private: true,
         type: "module",
+        packageManager: "pnpm@11.28.10",
       }),
     );
     await writeFile(
@@ -123,7 +124,7 @@ async function fixture(
       JSON.stringify({ name: "@fixture/example", version: "0.1.0" }),
     );
     // The fake only recognizes requests the setup contract permits. Unexpected calls fail.
-    const fake = `#!/usr/bin/env node
+    const fake = `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
 const command = basename(process.argv[1] ?? '');
@@ -136,13 +137,15 @@ if (command === 'gh') {
   else if (args.includes('PUT')) console.log('{}');
   else process.exit(97);
 } else if (command === 'npm') {
-  if (args[0] === '--version') console.log('11.6.2');
+  if (args[0] === '--version') console.log(process.env.NPM_VERSION ?? '11.6.2');
   else if (args[0] === 'whoami') console.log('mike-north');
   else if (args[0] === 'view') { if (process.env.MISSING_PACKAGE) process.exit(1); console.log(JSON.stringify('0.1.0')); }
   else process.exit(98);
+} else if (command === 'pnpm' && args[0] === '--version') {
+  console.log(process.env.PNPM_VERSION ?? '11.28.10');
 } else process.exit(99);
 `;
-    for (const command of ["gh", "npm"]) {
+    for (const command of ["gh", "npm", "pnpm"]) {
       const path = join(root, "bin", command);
       const source = join(root, "bin", `${command}.ts`);
       await writeFile(source, fake);
@@ -254,33 +257,129 @@ await test("publish entrypoint fails honestly when there are zero public package
   assert.match(result.stderr, /no publishable packages/i);
 });
 
-await test("OIDC runtime requires Node 24 and npm 11.5.1 or newer", async () => {
-  await fixture(async (root, log) => {
-    const binary = join(root, "bin/npm.ts");
-    for (const [version, expected] of [
-      ["11.5.0", 1],
-      ["10.9.3", 1],
-      ["11.5.1", 0],
-      ["11.6.2", 0],
-      ["garbage", 1],
-    ] as const) {
+/** Runtime identity follows the selected pnpm publisher, independently of npm login tooling. */
+const runtimeCases: readonly {
+  readonly name: string;
+  readonly pnpm: string | undefined;
+  readonly npm: string;
+  readonly expected: number;
+}[] = [
+  {
+    name: "rejects wrong pnpm despite suitable npm",
+    pnpm: "10.32.1",
+    npm: "11.6.2",
+    expected: 1,
+  },
+  {
+    name: "rejects an unselected pnpm patch despite suitable npm",
+    pnpm: "11.28.9",
+    npm: "11.6.2",
+    expected: 1,
+  },
+  {
+    name: "accepts the selected pnpm pin despite unrelated old npm",
+    pnpm: "11.28.10",
+    npm: "10.9.3",
+    expected: 0,
+  },
+  {
+    name: "accepts the selected pnpm pin with recent npm",
+    pnpm: "11.28.10",
+    npm: "11.6.2",
+    expected: 0,
+  },
+  {
+    name: "rejects malformed pnpm output",
+    pnpm: "not-a-version",
+    npm: "11.6.2",
+    expected: 1,
+  },
+  {
+    name: "rejects unavailable pnpm",
+    pnpm: undefined,
+    npm: "11.6.2",
+    expected: 1,
+  },
+];
+
+for (const entry of runtimeCases) {
+  await test(`OIDC runtime ${entry.name}`, async () => {
+    await fixture(async (root, log) => {
+      if (entry.pnpm === undefined) {
+        await rm(join(root, "bin/pnpm"));
+        await rm(join(root, "bin/pnpm.ts"));
+      }
+      const result = spawnSync(
+        process.execPath,
+        [resolve("scripts/publishing.ts"), "runtime"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: join(root, "bin"),
+            SERVICE_LOG: log,
+            PNPM_VERSION: entry.pnpm,
+            NPM_VERSION: entry.npm,
+          },
+        },
+      );
+      assert.equal(
+        result.status,
+        entry.expected,
+        result.stdout + result.stderr,
+      );
+      if (entry.pnpm !== undefined) {
+        const calls = await readFile(log, "utf8");
+        assert.match(calls, /"pnpm","--version"/);
+        assert.doesNotMatch(calls, /"npm","--version"/);
+      }
+    });
+  });
+}
+
+await test("OIDC runtime rejects missing or unsupported packageManager pins", async () => {
+  for (const pin of [
+    undefined,
+    "npm@11.6.2",
+    "pnpm@latest",
+    "pnpm@^11.28.10",
+  ]) {
+    await fixture(async (root, log) => {
+      const path = join(root, "package.json");
+      const manifest = record(JSON.parse(await readFile(path, "utf8")));
       await writeFile(
-        binary,
-        `#!/usr/bin/env node\nconsole.log(${JSON.stringify(version)});\n`,
+        path,
+        JSON.stringify({ ...manifest, packageManager: pin }),
       );
       const result = spawnSync(
         process.execPath,
         [resolve("scripts/publishing.ts"), "runtime"],
         {
+          cwd: root,
           encoding: "utf8",
-          env: {
-            ...process.env,
-            PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
-            SERVICE_LOG: log,
-          },
+          env: { ...process.env, PATH: join(root, "bin"), SERVICE_LOG: log },
         },
       );
-      assert.equal(result.status, expected, result.stdout + result.stderr);
-    }
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /packageManager.*exact pnpm/i);
+    });
+  }
+});
+
+await test("owner setup keeps npm login and registry preflight separate from pnpm runtime identity", async () => {
+  await fixture(async (root, log) => {
+    const result = setup(root, log, {
+      NPM_VERSION: "10.9.3",
+      PNPM_VERSION: "11.28.10",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const calls = await readFile(log, "utf8");
+    assert.match(calls, /"pnpm","--version"/);
+    assert.match(calls, /"npm","whoami"/);
+    assert.match(calls, /"npm","view","@fixture\/example"/);
+    assert.doesNotMatch(calls, /"npm","--version"/);
+    assert.match(result.stdout, /Workflow filename: release.yml/);
+    assert.match(result.stdout, /Environment name: npm/);
   });
 });
