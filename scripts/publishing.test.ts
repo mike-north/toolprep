@@ -74,7 +74,7 @@ await test("release workflow confines version and OIDC publishing to main with i
   const scripts = record(manifest.scripts);
   assert.equal(
     scripts["version:packages"],
-    "pnpm check:release && changeset version && pnpm check:release",
+    "pnpm check:release && changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile && pnpm check:release",
   );
   assert.match(String(scripts["release:publish"]), /^pnpm check:release && /);
 });
