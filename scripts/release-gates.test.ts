@@ -775,7 +775,17 @@ await test("production version command synchronizes exact workspace dependency l
     assert.ok(isRecord(manifest));
     await writeFile(
       join(root, "package.json"),
-      JSON.stringify({ ...manifest, name: "fixture" }),
+      // Installed tools are the test harness, not part of the fixture release
+      // graph. Keep production scripts verbatim while resolving only workspace
+      // edges, so unrelated devDependency metadata cannot affect this contract.
+      JSON.stringify({
+        name: "fixture",
+        version: "0.0.0",
+        private: true,
+        type: manifest.type,
+        packageManager: manifest.packageManager,
+        scripts: manifest.scripts,
+      }),
     );
     await mkdir(join(root, "scripts"));
     await copyFile(
@@ -791,15 +801,32 @@ await test("production version command synchronizes exact workspace dependency l
         dependencies: { example: "workspace:0.1.0" },
       }),
     );
-    // pnpm may rewrite its installation metadata. Copy the entire install, never
-    // link the fixture to the maintained workspace's mutable node_modules root.
-    await cp("node_modules", join(root, "node_modules"), { recursive: true });
+    // Keep the installed content store available, but never borrow the caller's
+    // registry-resolution metadata. Frozen CI installs need not populate it.
+    const cacheDir = join(root, ".cache", "pnpm-metadata");
+    await mkdir(cacheDir, { recursive: true });
+    assert.deepEqual(await readdir(cacheDir), []);
     const run = (args: readonly string[]) =>
       spawnSync("pnpm", args, {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, CI: "true", npm_config_offline: "true" },
+        env: {
+          ...process.env,
+          CI: "true",
+          pnpm_config_offline: "true",
+          pnpm_config_cache_dir: cacheDir,
+        },
       });
+    const selectedCache = run(["config", "get", "cache-dir"]);
+    assert.equal(
+      selectedCache.status,
+      0,
+      selectedCache.stdout + selectedCache.stderr,
+    );
+    assert.equal(selectedCache.stdout.trim(), cacheDir);
+    const offline = run(["config", "get", "offline"]);
+    assert.equal(offline.status, 0, offline.stdout + offline.stderr);
+    assert.equal(offline.stdout.trim(), "true");
     const initial = run([
       "install",
       "--lockfile-only",
@@ -809,6 +836,12 @@ await test("production version command synchronizes exact workspace dependency l
     assert.equal(initial.status, 0, initial.stdout + initial.stderr);
     const before = await readFile(join(root, "pnpm-lock.yaml"), "utf8");
     assert.match(before, /specifier: workspace:0\.1\.0/);
+    // pnpm may rewrite its installation metadata. Copy the entire install, never
+    // link the fixture to the maintained workspace's mutable node_modules root.
+    await cp("node_modules", join(root, "node_modules"), { recursive: true });
+    // The copied virtual-store lock describes the test harness's external
+    // dependencies, not this fixture's workspace-only release graph.
+    await rm(join(root, "node_modules/.pnpm/lock.yaml"));
     const version = run(["version:packages"]);
     assert.equal(version.status, 0, version.stdout + version.stderr);
     context.diagnostic(
