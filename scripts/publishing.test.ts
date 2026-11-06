@@ -26,57 +26,87 @@ function record(value: unknown): Record<string, unknown> {
   return value;
 }
 
-await test("release workflow confines version and OIDC publishing to main with independent gates", async () => {
+await test("CI validates every push and PR while publication requires owner dispatch on main", async () => {
+  const ci = record(parse(await readFile(".github/workflows/ci.yml", "utf8")));
+  const ciTriggers = record(ci.on);
+  assert.deepEqual(Object.keys(ciTriggers).sort(), ["pull_request", "push"]);
+  for (const trigger of Object.values(ciTriggers)) {
+    assert.ok(
+      trigger === null ||
+        (isRecord(trigger) && Object.keys(trigger).length === 0),
+      "validation must have no branch filters",
+    );
+  }
   const source = await readFile(".github/workflows/release.yml", "utf8");
   const workflow = record(parse(source));
-  const triggers = record(workflow.on);
-  assert.deepEqual(Object.keys(triggers), ["push"]);
-  assert.deepEqual(record(triggers.push).branches, ["main"]);
+  assert.deepEqual(Object.keys(record(workflow.on)), ["workflow_dispatch"]);
   const jobs = record(workflow.jobs);
-  for (const name of ["prepare", "version", "publish"]) {
-    const job = record(jobs[name]);
-    assert.match(String(job.if), /github.ref == 'refs\/heads\/main'/);
-    assert.match(String(job.if), /github.repository == 'mike-north\/toolprep'/);
-    assert.ok(Array.isArray(job.steps));
-    const steps = job.steps.map((step: unknown) => record(step));
-    const commands = steps.map((step) => step.run);
-    const g1 = commands.indexOf("pnpm check:changesets");
-    const g2 = commands.indexOf("pnpm check:versions");
-    assert.ok(g1 >= 0 && g2 > g1);
-    assert.equal(steps[g2]?.if, "${{ !cancelled() }}");
-    assert.ok(commands.includes("pnpm install --frozen-lockfile"));
-    assert.ok(
-      steps.some(
-        (step) =>
-          step.uses === "actions/setup-node@v6" &&
-          record(step.with)["node-version-file"] === ".nvmrc",
-      ),
-    );
-    if (name === "publish") {
-      assert.equal(job.environment, "npm");
-      assert.equal(record(job.permissions)["id-token"], "write");
-      assert.equal(record(job.permissions).contents, "read");
-      assert.match(String(job.if), /needs.prepare.outputs.mode == 'publish'/);
-      assert.ok(commands.includes("pnpm release:publish"));
-    } else {
-      assert.equal(record(job.permissions)["id-token"], undefined);
-    }
-    if (name === "version") {
-      const step = steps.find(
-        (step) => step.uses === "changesets/action/version@v2",
-      );
-      assert.ok(step);
-      assert.equal(record(step.with).script, "pnpm version:packages");
-    }
+  assert.deepEqual(Object.keys(jobs), ["publish"]);
+  const job = record(jobs.publish);
+  for (const guard of [
+    "github.event_name == 'workflow_dispatch'",
+    "github.ref == 'refs/heads/main'",
+    "github.repository == 'mike-north/toolprep'",
+    "github.actor == 'mike-north'",
+  ]) {
+    assert.ok(String(job.if).includes(guard), guard);
   }
-  assert.doesNotMatch(source, /NPM_TOKEN|NODE_AUTH_TOKEN/);
-  const manifest = record(JSON.parse(await readFile("package.json", "utf8")));
-  const scripts = record(manifest.scripts);
+  assert.equal(job["runs-on"], "ubuntu-latest");
+  assert.equal(job.environment, "npm");
+  assert.deepEqual(job.permissions, { contents: "read", "id-token": "write" });
+  assert.ok(Array.isArray(job.steps));
+  const steps = job.steps.map((step: unknown) => record(step));
+  const commands = steps.map((step) => step.run);
+  const required = [
+    "pnpm install --frozen-lockfile",
+    "pnpm check:changesets",
+    "pnpm check:versions",
+    "pnpm build",
+    "pnpm check",
+    "pnpm test",
+    "git diff --exit-code",
+    "pnpm release:plan",
+    "pnpm release:publish",
+  ];
+  let previous = -1;
+  for (const command of required) {
+    const index = commands.indexOf(command);
+    assert.ok(
+      index > previous,
+      `${command} must precede the next release boundary`,
+    );
+    previous = index;
+  }
+  assert.equal(
+    steps[commands.indexOf("pnpm check:versions")]?.if,
+    "${{ !cancelled() }}",
+  );
+  assert.ok(
+    steps.some(
+      (step) =>
+        step.uses === "actions/setup-node@v6" &&
+        record(step.with)["node-version-file"] === ".nvmrc",
+    ),
+  );
+  assert.doesNotMatch(
+    source,
+    /NPM_TOKEN|NODE_AUTH_TOKEN|changesets\/action\/version/,
+  );
+  const scripts = record(
+    record(JSON.parse(await readFile("package.json", "utf8"))).scripts,
+  );
   assert.equal(
     scripts["version:packages"],
     "pnpm check:release && changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile && pnpm check:release",
   );
-  assert.match(String(scripts["release:publish"]), /^pnpm check:release && /);
+  assert.equal(
+    scripts["release:plan"],
+    "pnpm check:release && node scripts/publishing.ts plan",
+  );
+  assert.equal(
+    scripts["release:publish"],
+    "pnpm check:release && node scripts/publish.ts .tmp/publish-plan.json",
+  );
 });
 
 /** Each simulated owner run has its own local repository and fake service executables. */
@@ -247,67 +277,25 @@ await test("setup stops for wrong account or missing registry package before env
   }
 });
 
-await test("publish entrypoint fails honestly when there are zero public packages", () => {
-  const result = spawnSync(
-    process.execPath,
-    [resolve("scripts/publishing.ts"), "publish"],
-    { encoding: "utf8" },
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /no publishable packages/i);
-});
-
-/** Runtime identity follows the selected pnpm publisher, independently of npm login tooling. */
+/** Native npm supplies OIDC publication; pnpm remains the workspace/planning tool. */
 const runtimeCases: readonly {
-  readonly name: string;
-  readonly pnpm: string | undefined;
-  readonly npm: string;
+  readonly npm: string | undefined;
   readonly expected: number;
 }[] = [
-  {
-    name: "rejects wrong pnpm despite suitable npm",
-    pnpm: "10.32.1",
-    npm: "11.6.2",
-    expected: 1,
-  },
-  {
-    name: "rejects an unselected pnpm patch despite suitable npm",
-    pnpm: "11.28.9",
-    npm: "11.6.2",
-    expected: 1,
-  },
-  {
-    name: "accepts the selected pnpm pin despite unrelated old npm",
-    pnpm: "11.28.10",
-    npm: "10.9.3",
-    expected: 0,
-  },
-  {
-    name: "accepts the selected pnpm pin with recent npm",
-    pnpm: "11.28.10",
-    npm: "11.6.2",
-    expected: 0,
-  },
-  {
-    name: "rejects malformed pnpm output",
-    pnpm: "not-a-version",
-    npm: "11.6.2",
-    expected: 1,
-  },
-  {
-    name: "rejects unavailable pnpm",
-    pnpm: undefined,
-    npm: "11.6.2",
-    expected: 1,
-  },
+  { npm: "11.5.0", expected: 1 },
+  { npm: "10.9.3", expected: 1 },
+  { npm: "11.5.1", expected: 0 },
+  { npm: "11.6.2", expected: 0 },
+  { npm: "12.0.0", expected: 0 },
+  { npm: "not-a-version", expected: 1 },
+  { npm: undefined, expected: 1 },
 ];
-
 for (const entry of runtimeCases) {
-  await test(`OIDC runtime ${entry.name}`, async () => {
+  await test(`native npm OIDC runtime validates ${entry.npm ?? "unavailable client"}`, async () => {
     await fixture(async (root, log) => {
-      if (entry.pnpm === undefined) {
-        await rm(join(root, "bin/pnpm"));
-        await rm(join(root, "bin/pnpm.ts"));
+      if (entry.npm === undefined) {
+        await rm(join(root, "bin/npm"));
+        await rm(join(root, "bin/npm.ts"));
       }
       const result = spawnSync(
         process.execPath,
@@ -319,7 +307,7 @@ for (const entry of runtimeCases) {
             ...process.env,
             PATH: join(root, "bin"),
             SERVICE_LOG: log,
-            PNPM_VERSION: entry.pnpm,
+            PNPM_VERSION: "unsupported",
             NPM_VERSION: entry.npm,
           },
         },
@@ -329,57 +317,29 @@ for (const entry of runtimeCases) {
         entry.expected,
         result.stdout + result.stderr,
       );
-      if (entry.pnpm !== undefined) {
+      if (entry.npm !== undefined) {
         const calls = await readFile(log, "utf8");
-        assert.match(calls, /"pnpm","--version"/);
-        assert.doesNotMatch(calls, /"npm","--version"/);
+        assert.match(calls, /"npm","--version"/);
+        assert.doesNotMatch(calls, /"pnpm","--version"/);
       }
     });
   });
 }
 
-await test("OIDC runtime rejects missing or unsupported packageManager pins", async () => {
-  for (const pin of [
-    undefined,
-    "npm@11.6.2",
-    "pnpm@latest",
-    "pnpm@^11.28.10",
-  ]) {
-    await fixture(async (root, log) => {
-      const path = join(root, "package.json");
-      const manifest = record(JSON.parse(await readFile(path, "utf8")));
-      await writeFile(
-        path,
-        JSON.stringify({ ...manifest, packageManager: pin }),
-      );
-      const result = spawnSync(
-        process.execPath,
-        [resolve("scripts/publishing.ts"), "runtime"],
-        {
-          cwd: root,
-          encoding: "utf8",
-          env: { ...process.env, PATH: join(root, "bin"), SERVICE_LOG: log },
-        },
-      );
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /packageManager.*exact pnpm/i);
-    });
-  }
-});
-
-await test("owner setup keeps npm login and registry preflight separate from pnpm runtime identity", async () => {
+await test("owner setup retains npm login and registry preflight and explains dispatch-only publication", async () => {
   await fixture(async (root, log) => {
     const result = setup(root, log, {
-      NPM_VERSION: "10.9.3",
-      PNPM_VERSION: "11.28.10",
+      NPM_VERSION: "11.6.2",
+      PNPM_VERSION: "unsupported",
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const calls = await readFile(log, "utf8");
-    assert.match(calls, /"pnpm","--version"/);
     assert.match(calls, /"npm","whoami"/);
     assert.match(calls, /"npm","view","@fixture\/example"/);
-    assert.doesNotMatch(calls, /"npm","--version"/);
+    assert.match(result.stdout, /owner-dispatched.*main/i);
+    assert.match(result.stdout, /merge.*never.*publish/i);
     assert.match(result.stdout, /Workflow filename: release.yml/);
     assert.match(result.stdout, /Environment name: npm/);
+    assert.doesNotMatch(result.stdout, /attestations|--provenance/);
   });
 });

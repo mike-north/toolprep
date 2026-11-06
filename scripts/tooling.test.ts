@@ -336,11 +336,28 @@ await test("pnpm check rejects an implicit any in its maintained test helper", a
 
 await test("the ecosystem map remains byte-for-byte intact including the rename", async () => {
   const instructions = await readFile("AGENTS.md", "utf8");
-  const start = instructions.indexOf(
-    "## Responsibilities across the ecosystem\n",
+  const begin = "<!-- BEGIN ECOSYSTEM RESPONSIBILITY MAP -->\n";
+  const end = "<!-- END ECOSYSTEM RESPONSIBILITY MAP -->";
+  assert.equal(
+    instructions.split(begin).length,
+    2,
+    "one begin marker is required",
   );
-  assert.ok(start >= 0);
-  const map = instructions.slice(start);
+  assert.equal(instructions.split(end).length, 2, "one end marker is required");
+  const start = instructions.indexOf(begin);
+  const stop = instructions.indexOf(end);
+  assert.ok(start >= 0 && stop > start);
+  const map = instructions.slice(start + begin.length, stop);
+  assert.ok(
+    map.endsWith("\n"),
+    "the source terminal newline belongs to the payload",
+  );
+  assert.equal(instructions.slice(stop + end.length), "\n");
+  // A map replacement must preserve every adjacent standing instruction byte.
+  assert.equal(
+    createHash("sha256").update(instructions.slice(0, start)).digest("hex"),
+    "98d5b1121f2803966bdbae8a87160f8aba8c8423620816581f720fb975092d70",
+  );
   assert.equal(
     createHash("sha256").update(map).digest("hex"),
     "9c7d35c09477834386df1ba1e78858829fa40ccc00c7d806b2b27849f4555008",
