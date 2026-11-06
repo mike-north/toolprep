@@ -747,3 +747,20 @@ await test("G2 names a dependent reaching 1.0.0 through an explicit major intent
     );
   });
 });
+
+await test("G2 rejects whitespace and trailing line terminators in manifest versions", async () => {
+  for (const version of [
+    "0.8.0\n",
+    "0.8.0\r\n",
+    "0.8.0\u2028",
+    " 0.8.0",
+    "0.8.0 ",
+  ]) {
+    await fixture(version, undefined, (root) => {
+      assert.match(
+        check(root, "versions", true),
+        /must have a valid 0.x version/,
+      );
+    });
+  }
+});

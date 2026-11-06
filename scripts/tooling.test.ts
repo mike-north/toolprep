@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFile,
   cp,
@@ -331,4 +332,37 @@ await test("pnpm check rejects an implicit any in its maintained test helper", a
     assert.ifError(valid.error);
     assert.equal(valid.status, 0, valid.stdout + valid.stderr);
   });
+});
+
+await test("the ecosystem map remains byte-for-byte intact including the rename", async () => {
+  const instructions = await readFile("AGENTS.md", "utf8");
+  const start = instructions.indexOf(
+    "## Responsibilities across the ecosystem\n",
+  );
+  assert.ok(start >= 0);
+  const map = instructions.slice(start);
+  assert.equal(
+    createHash("sha256").update(map).digest("hex"),
+    "9c7d35c09477834386df1ba1e78858829fa40ccc00c7d806b2b27849f4555008",
+  );
+  assert.match(instructions, /Consumer verdicts never enter readiness state/);
+  assert.match(instructions, /Copilot reviews|GitHub Copilot reviews/);
+  assert.match(instructions, /remote-control/);
+});
+
+await test("maintained JavaScript is rejected rather than omitted from strict policy", async () => {
+  const eslint = new ESLint();
+  for (const extension of ["js", "mjs", "cjs"]) {
+    const [result] = await eslint.lintText("console.log('untyped logic');\n", {
+      filePath: `scripts/probe.${extension}`,
+    });
+    assert.ok(result);
+    assert.ok(
+      result.messages.some(
+        (message) =>
+          message.ruleId === "no-restricted-syntax" &&
+          message.message.includes("TypeScript"),
+      ),
+    );
+  }
 });

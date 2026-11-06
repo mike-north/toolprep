@@ -1,14 +1,28 @@
 /** Publishing contracts are exercised offline; no test authenticates or publishes. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 
+/** JSON dictionaries are verified without narrowing assertions. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Treat workflow and service JSON as untrusted input in the tests too. */
 function record(value: unknown): Record<string, unknown> {
-  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value));
+  assert.ok(isRecord(value));
   return value;
 }
 
@@ -31,7 +45,13 @@ await test("release workflow confines version and OIDC publishing to main with i
     assert.ok(g1 >= 0 && g2 > g1);
     assert.equal(steps[g2]?.if, "${{ !cancelled() }}");
     assert.ok(commands.includes("pnpm install --frozen-lockfile"));
-    assert.ok(steps.some((step) => step.uses === "actions/setup-node@v6" && record(step.with)["node-version-file"] === ".nvmrc"));
+    assert.ok(
+      steps.some(
+        (step) =>
+          step.uses === "actions/setup-node@v6" &&
+          record(step.with)["node-version-file"] === ".nvmrc",
+      ),
+    );
     if (name === "publish") {
       assert.equal(job.environment, "npm");
       assert.equal(record(job.permissions)["id-token"], "write");
@@ -42,39 +62,72 @@ await test("release workflow confines version and OIDC publishing to main with i
       assert.equal(record(job.permissions)["id-token"], undefined);
     }
     if (name === "version") {
-      const step = steps.find((step) => step.uses === "changesets/action/version@v2");
+      const step = steps.find(
+        (step) => step.uses === "changesets/action/version@v2",
+      );
       assert.ok(step);
-      assert.equal(record(step.with)["version-script"], "pnpm version:packages");
+      assert.equal(record(step.with).script, "pnpm version:packages");
     }
   }
   assert.doesNotMatch(source, /NPM_TOKEN|NODE_AUTH_TOKEN/);
   const manifest = record(JSON.parse(await readFile("package.json", "utf8")));
   const scripts = record(manifest.scripts);
-  assert.equal(scripts["version:packages"], "pnpm check:release && changeset version && pnpm check:release");
+  assert.equal(
+    scripts["version:packages"],
+    "pnpm check:release && changeset version && pnpm check:release",
+  );
   assert.match(String(scripts["release:publish"]), /^pnpm check:release && /);
 });
 
 /** Each simulated owner run has its own local repository and fake service executables. */
-async function fixture(run: (root: string, log: string) => Promise<void>): Promise<void> {
+async function fixture(
+  run: (root: string, log: string) => Promise<void>,
+): Promise<void> {
   await mkdir(".tmp", { recursive: true });
   const root = await mkdtemp(resolve(".tmp/publishing-"));
   try {
-    for (const path of ["scripts", ".github/workflows", "bin", "packages/example"]) {
+    for (const path of [
+      "scripts",
+      ".github/workflows",
+      "bin",
+      "packages/example",
+    ]) {
       await mkdir(join(root, path), { recursive: true });
     }
-    for (const path of ["setup-trusted-publishing.sh", "setup-trusted-publishing.ts", "publishing.ts"]) {
+    for (const path of [
+      "setup-trusted-publishing.sh",
+      "setup-trusted-publishing.ts",
+      "publishing.ts",
+    ]) {
       await copyFile(join("scripts", path), join(root, "scripts", path));
     }
-    await copyFile(".github/workflows/release.yml", join(root, ".github/workflows/release.yml"));
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "0.0.0", private: true, type: "module" }));
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
-    await writeFile(join(root, "packages/example/package.json"), JSON.stringify({ name: "@fixture/example", version: "0.1.0" }));
+    await copyFile(
+      ".github/workflows/release.yml",
+      join(root, ".github/workflows/release.yml"),
+    );
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        version: "0.0.0",
+        private: true,
+        type: "module",
+      }),
+    );
+    await writeFile(
+      join(root, "pnpm-workspace.yaml"),
+      "packages:\n  - packages/*\n",
+    );
+    await writeFile(
+      join(root, "packages/example/package.json"),
+      JSON.stringify({ name: "@fixture/example", version: "0.1.0" }),
+    );
     // The fake only recognizes requests the setup contract permits. Unexpected calls fail.
     const fake = `#!/usr/bin/env node
 import { appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
 const command = basename(process.argv[1] ?? '');
-const args = process.argv.slice(2);
+const args: string[] = process.argv.slice(2);
 appendFileSync(process.env.SERVICE_LOG ?? '', JSON.stringify([command, ...args]) + '\\n');
 if (command === 'gh') {
   if (args[0] === 'repo') console.log(JSON.stringify({nameWithOwner: 'mike-north/toolprep'}));
@@ -91,13 +144,21 @@ if (command === 'gh') {
 `;
     for (const command of ["gh", "npm"]) {
       const path = join(root, "bin", command);
-      await writeFile(path, fake);
-      await chmod(path, 0o755);
+      const source = join(root, "bin", `${command}.ts`);
+      await writeFile(source, fake);
+      await chmod(source, 0o755);
+      await symlink(source, path);
     }
     // Shared installed packages are immutable inputs; services remain wholly fake.
-    const link = spawnSync("ln", ["-s", resolve("node_modules"), join(root, "node_modules")]);
+    const link = spawnSync("ln", [
+      "-s",
+      resolve("node_modules"),
+      join(root, "node_modules"),
+    ]);
     assert.equal(link.status, 0);
-    const git = spawnSync("git", ["init", "-b", "main", root], { encoding: "utf8" });
+    const git = spawnSync("git", ["init", "-b", "main", root], {
+      encoding: "utf8",
+    });
     assert.equal(git.status, 0, git.stderr);
     await run(root, join(root, "services.jsonl"));
   } finally {
@@ -107,10 +168,21 @@ if (command === 'gh') {
 
 /** Invoking the real wrapper verifies cwd handling and the TypeScript setup path. */
 function setup(root: string, log: string, env: Record<string, string> = {}) {
-  return spawnSync("bash", [join(root, "scripts/setup-trusted-publishing.sh")], {
-    cwd: join(root, "packages/example"), encoding: "utf8", input: "\n",
-    env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`, SERVICE_LOG: log, ...env },
-  });
+  return spawnSync(
+    "bash",
+    [join(root, "scripts/setup-trusted-publishing.sh")],
+    {
+      cwd: join(root, "packages/example"),
+      encoding: "utf8",
+      input: "\n",
+      env: {
+        ...process.env,
+        PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+        SERVICE_LOG: log,
+        ...env,
+      },
+    },
+  );
 }
 
 await test("owner setup targets workspace public packages and exact workflow/environment, never private root", async () => {
@@ -134,13 +206,29 @@ await test("setup fails before service mutation for broken workflow or zero publ
     await fixture(async (root, log) => {
       if (broken === "workflow") {
         const path = join(root, ".github/workflows/release.yml");
-        await writeFile(path, (await readFile(path, "utf8")).replace("environment: npm", "environment: wrong"));
+        await writeFile(
+          path,
+          (await readFile(path, "utf8")).replace(
+            "environment: npm",
+            "environment: wrong",
+          ),
+        );
       } else {
-        await writeFile(join(root, "packages/example/package.json"), JSON.stringify({ name: "@fixture/example", version: "0.1.0", private: true }));
+        await writeFile(
+          join(root, "packages/example/package.json"),
+          JSON.stringify({
+            name: "@fixture/example",
+            version: "0.1.0",
+            private: true,
+          }),
+        );
       }
       const result = setup(root, log);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, broken === "workflow" ? /environment/i : /no publishable packages/i);
+      assert.match(
+        result.stderr,
+        broken === "workflow" ? /environment/i : /no publishable packages/i,
+      );
       await assert.rejects(readFile(log), { code: "ENOENT" });
     });
   }
@@ -157,7 +245,42 @@ await test("setup stops for wrong account or missing registry package before env
 });
 
 await test("publish entrypoint fails honestly when there are zero public packages", () => {
-  const result = spawnSync(process.execPath, [resolve("scripts/publishing.ts"), "publish"], { encoding: "utf8" });
+  const result = spawnSync(
+    process.execPath,
+    [resolve("scripts/publishing.ts"), "publish"],
+    { encoding: "utf8" },
+  );
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /no publishable packages/i);
+});
+
+await test("OIDC runtime requires Node 24 and npm 11.5.1 or newer", async () => {
+  await fixture(async (root, log) => {
+    const binary = join(root, "bin/npm.ts");
+    for (const [version, expected] of [
+      ["11.5.0", 1],
+      ["10.9.3", 1],
+      ["11.5.1", 0],
+      ["11.6.2", 0],
+      ["garbage", 1],
+    ] as const) {
+      await writeFile(
+        binary,
+        `#!/usr/bin/env node\nconsole.log(${JSON.stringify(version)});\n`,
+      );
+      const result = spawnSync(
+        process.execPath,
+        [resolve("scripts/publishing.ts"), "runtime"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+            SERVICE_LOG: log,
+          },
+        },
+      );
+      assert.equal(result.status, expected, result.stdout + result.stderr);
+    }
+  });
 });

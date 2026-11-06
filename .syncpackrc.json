@@ -1,0 +1,5 @@
+{
+  "source": ["package.json", "packages/*/package.json"],
+  "versionGroups": [],
+  "semverGroups": []
+}
