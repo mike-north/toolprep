@@ -1,80 +1,18 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-main
+  group: npm-release
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    if: github.ref == 'refs/heads/main' && github.repository == 'mike-north/toolprep'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      mode: ${{ steps.mode.outputs.mode }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
-      - name: Keep changesets in the 0.x series
-        run: pnpm check:changesets
-      - name: Keep current and projected versions in the 0.x series
-        if: ${{ !cancelled() }}
-        run: pnpm check:versions
-      - run: pnpm build
-      - run: pnpm check
-      - run: pnpm test
-      - name: Discover actual public packages
-        id: packages
-        run: echo "available=$(node scripts/publishing.ts available)" >> "$GITHUB_OUTPUT"
-      - name: No publishable packages; release skipped
-        if: steps.packages.outputs.available == 'false'
-        run: echo 'No publishable packages; version and publish jobs skipped.'
-      - uses: changesets/action/select-mode@v2
-        id: mode
-        if: steps.packages.outputs.available == 'true'
-
-  version:
-    needs: prepare
-    if: github.ref == 'refs/heads/main' && github.repository == 'mike-north/toolprep' && needs.prepare.outputs.mode == 'version'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
-      - name: Keep changesets in the 0.x series
-        run: pnpm check:changesets
-      - name: Keep current and projected versions in the 0.x series
-        if: ${{ !cancelled() }}
-        run: pnpm check:versions
-      - uses: changesets/action/version@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: pnpm version:packages
-          commit-message: Update package versions
-          pr-title: Update package versions
-
   publish:
-    needs: prepare
-    if: github.ref == 'refs/heads/main' && github.repository == 'mike-north/toolprep' && needs.prepare.outputs.mode == 'publish'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'mike-north/toolprep' && github.actor == 'mike-north'
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -98,7 +36,11 @@ jobs:
       - run: pnpm build
       - run: pnpm check
       - run: pnpm test
-      - name: Verify supported OIDC runtime
-        run: node scripts/publishing.ts runtime
-      - name: Publish with npm trusted publishing
+      - name: Check tracked generated artifacts
+        run: git diff --exit-code
+      - name: Check staged generated artifacts
+        run: git diff --cached --exit-code
+      - name: Plan only unpublished versions
+        run: pnpm release:plan
+      - name: Publish planned versions through native npm OIDC
         run: pnpm release:publish

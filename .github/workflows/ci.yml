@@ -3,7 +3,6 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -28,15 +27,12 @@ jobs:
       - name: Build workspace
         if: ${{ !cancelled() }}
         run: pnpm build
-      - name: Check tooling
+      - name: Check workspace and generated API reports
         if: ${{ !cancelled() }}
-        run: pnpm check:syncpack && pnpm check:knip
-      - name: Check API reports
-        if: ${{ !cancelled() }}
-        run: pnpm check:api-report
-      - name: Check scaffold
-        if: ${{ !cancelled() }}
-        run: pnpm check:packages && pnpm check:types && pnpm check:lint
+        run: pnpm check
       - name: Test release gates
         if: ${{ !cancelled() }}
         run: pnpm test
+      - name: Check tracked generated artifacts
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code

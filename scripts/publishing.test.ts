@@ -37,6 +37,20 @@ await test("CI validates every push and PR while publication requires owner disp
       "validation must have no branch filters",
     );
   }
+  for (const value of Object.values(record(ci.jobs))) {
+    const validation = record(value);
+    assert.ok(Array.isArray(validation.steps));
+    const commands = validation.steps.map((step: unknown) => record(step).run);
+    for (const command of [
+      "pnpm install --frozen-lockfile",
+      "pnpm build",
+      "pnpm check",
+      "pnpm test",
+      "git diff --exit-code",
+    ]) {
+      assert.ok(commands.includes(command), `every branch must run ${command}`);
+    }
+  }
   const source = await readFile(".github/workflows/release.yml", "utf8");
   const workflow = record(parse(source));
   assert.deepEqual(Object.keys(record(workflow.on)), ["workflow_dispatch"]);

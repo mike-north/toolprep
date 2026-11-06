@@ -29,7 +29,8 @@
     "test:tooling": "node --test scripts/tooling.test.ts",
     "test:api": "node --test scripts/api.test.ts",
     "test:publishing": "node --test scripts/publishing.test.ts",
-    "release:publish": "pnpm check:release && node scripts/publishing.ts publish",
+    "release:publish": "pnpm check:release && node scripts/publish.ts .tmp/publish-plan.json",
+    "release:plan": "pnpm check:release && node scripts/publishing.ts plan",
     "check:publishing": "node scripts/publishing.ts check"
   },
   "devDependencies": {

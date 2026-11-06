@@ -133,7 +133,10 @@ try {
     prompt.close();
   }
   console.log(
-    "Setup prepared; OIDC not verified until a real publish from main. New npm trust configurations must first publish within npm's documented expiry window.",
+    "Merges and ordinary main pushes never publish. Only the owner-dispatched main workflow can publish.",
+  );
+  console.log(
+    "Setup prepared; OIDC not verified until a real publish in the owner-dispatched main workflow. New npm trust configurations must first publish within npm's documented expiry window.",
   );
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

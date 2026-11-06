@@ -46,6 +46,7 @@ Founding facts (Mike 2026-11-06):
 - Decision-model APIs option, not commitment: structured sh-analysis facts for one command site + relevant command doc slice, narrow questions (writes outside cwd/network/credentials), cache by command/version/argument-shape fingerprint. Deterministic evaluators always first; model answers carry model-backed provenance and never alone pass an artifact (acceptance belongs consumer/human). No exhaustive CLI corpus classifier.
 
 
+<!-- BEGIN ECOSYSTEM RESPONSIBILITY MAP -->
 ## Responsibilities across the ecosystem
 
 This repository is one layer of a five-layer system. Each layer owns one concern; work that belongs to another layer goes there, even when it would be quicker to do it here.
@@ -93,3 +94,4 @@ Straying signs: a verdict, threshold or "approved" state computed inside toolpre
 ## Rename (2026-11-06): toolsmith is now toolfab
 
 Mike renamed the tool-lifecycle layer from toolsmith to toolfab (fabricate, and fabulous). Every "toolsmith" above reads as toolfab. The rename of the ai-plugins plugin and package, the dotfiles steering hook that points at it, and the "propose a narrow tool" wording in command-steering docs is a hard rename with no alias, per the no-backward-compat rule, and is a separate piece of work to be briefed through the ai-plugins lead when Mike says so.
+<!-- END ECOSYSTEM RESPONSIBILITY MAP -->
