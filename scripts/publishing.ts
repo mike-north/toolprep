@@ -3,6 +3,7 @@
  * publishable packages. No product assessment or readiness state is involved.
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,27 +75,37 @@ export async function checkWorkflow(root: string): Promise<void> {
   }
 }
 
-/** Enforce npm's documented OIDC floor using the actual runtime. @internal */
+/**
+ * Changesets selects pnpm for this workspace; that client implements the OIDC
+ * exchange itself. Require the reviewed packageManager pin, not npm's unrelated
+ * CLI floor. Version identity is a preflight, never proof of registry acceptance.
+ * @internal
+ */
 export function checkRuntime(): void {
   if (process.versions.node.split(".")[0] !== "24") {
     throw new Error("Trusted publishing requires Node 24");
   }
-  const result = spawnSync("npm", ["--version"], { encoding: "utf8" });
-  if (result.error) {
-    throw result.error;
-  }
-  const version = result.stdout.trim();
-  const [major, minor, patch] = version.split(".").map(Number);
+  const manifest = record(
+    JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")),
+  );
+  const pin = manifest.packageManager;
   if (
-    result.status !== 0 ||
-    major === undefined ||
-    minor === undefined ||
-    patch === undefined ||
-    !/^\d+\.\d+\.\d+$/.test(version) ||
-    major < 11 ||
-    (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))
+    typeof pin !== "string" ||
+    !/^pnpm@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(pin)
   ) {
-    throw new Error("Trusted publishing requires npm >=11.5.1");
+    throw new Error("packageManager must select an exact pnpm release");
+  }
+  const expected = pin.slice("pnpm@".length);
+  const result = spawnSync("pnpm", ["--version"], { encoding: "utf8" });
+  if (result.error) {
+    throw new Error(
+      `Cannot identify selected pnpm client: ${result.error.message}`,
+    );
+  }
+  if (result.status !== 0 || result.stdout.trim() !== expected) {
+    throw new Error(
+      `Trusted publishing requires selected ${pin}; found ${result.stdout.trim() || "unavailable client"}`,
+    );
   }
 }
 
