@@ -490,7 +490,13 @@ for (const [range, expected] of workspaceRanges) {
       const source = record(JSON.parse(await readFile(path, "utf8")));
       await writeFile(
         path,
-        JSON.stringify({ ...source, dependencies: { example: range } }),
+        JSON.stringify({
+          ...source,
+          dependencies: { example: range },
+          description: "workspace: local packaging example",
+          scripts: { example: "workspace: ordinary script text" },
+          customMetadata: { note: "workspace: ordinary custom data" },
+        }),
       );
       const plan = invoke(root, env, "publishing.ts", ["plan"]);
       assert.equal(plan.status, 0, plan.stdout + plan.stderr);
@@ -541,6 +547,15 @@ for (const [range, expected] of workspaceRanges) {
       );
       assert.equal(install.status, 0, install.stdout + install.stderr);
       assert.ok(record(manifest.dependencies).example === expected);
+      assert.equal(manifest.description, "workspace: local packaging example");
+      assert.equal(
+        record(manifest.scripts).example,
+        "workspace: ordinary script text",
+      );
+      assert.equal(
+        record(manifest.customMetadata).note,
+        "workspace: ordinary custom data",
+      );
       const installed = record(
         JSON.parse(
           await readFile(
@@ -550,6 +565,9 @@ for (const [range, expected] of workspaceRanges) {
         ),
       );
       assert.equal(record(installed.dependencies).example, expected);
+      assert.equal(installed.description, manifest.description);
+      assert.deepEqual(installed.scripts, manifest.scripts);
+      assert.deepEqual(installed.customMetadata, manifest.customMetadata);
       assert.equal(
         record(
           JSON.parse(
@@ -652,4 +670,44 @@ await test("native upload failure reports failure and removes every prepared arc
     );
     assert.deepEqual(await readdir(join(root, ".tmp")), []);
   });
+});
+
+await test("unresolved specifiers in each npm dependency group still reject all uploads", async () => {
+  for (const group of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
+    await fixture(async (root, env) => {
+      const path = join(root, "packages/dependent/package.json");
+      const source = record(JSON.parse(await readFile(path, "utf8")));
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...source,
+          dependencies: undefined,
+          [group]: { example: "workspace:0.1.0" },
+        }),
+      );
+      await writeFile(
+        join(root, "plan.json"),
+        JSON.stringify({ version: 1, plan: [[example], [dependent]] }),
+      );
+      const result = invoke(
+        root,
+        { ...env, RAW_PACK: "dependent" },
+        "publish.ts",
+        ["plan.json"],
+      );
+      assert.equal(
+        result.status,
+        1,
+        `${group}: ${result.stdout}${result.stderr}`,
+      );
+      assert.match(result.stderr, /unresolved workspace protocol/i);
+      assert.deepEqual(await publications(root), []);
+      assert.deepEqual(await readdir(join(root, ".tmp")), []);
+    });
+  }
 });
