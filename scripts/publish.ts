@@ -26,14 +26,30 @@ interface PreparedPublication extends Publication {
   readonly archive: string;
 }
 
-/** Unresolved workspace protocols cannot appear in registry package metadata. */
-function containsWorkspaceProtocol(value: unknown): boolean {
-  if (typeof value === "string") {
-    return value.startsWith("workspace:");
-  }
-  if (typeof value === "object" && value !== null) {
-    const values: readonly unknown[] = Object.values(value);
-    return values.some(containsWorkspaceProtocol);
+/** Inspect direct npm dependency-map values; ordinary metadata text is not a specifier. */
+function containsWorkspaceProtocol(manifest: Record<string, unknown>): boolean {
+  for (const group of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
+    const specifiers = manifest[group];
+    if (
+      typeof specifiers !== "object" ||
+      specifiers === null ||
+      Array.isArray(specifiers)
+    ) {
+      continue;
+    }
+    const values: readonly unknown[] = Object.values(specifiers);
+    if (
+      values.some(
+        (value) => typeof value === "string" && value.startsWith("workspace:"),
+      )
+    ) {
+      return true;
+    }
   }
   return false;
 }
