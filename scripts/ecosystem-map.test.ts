@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 /** Pin the owner's canonical bytes, independently of the repository's local copy. */
 const canonicalDigest =
-  "70d3c639af497fdea72a40925c4c5048d24865c5e684f25f4a2aa47e55f100a2";
+  "fa56cde52a39b762c76bcff9707f7a9cda5274fa5cdff6a953909418648ec144";
 
 /** Unique standalone fences delimit the payload without trimming its terminal newline. */
 function extractMap(instructions: string): string {
