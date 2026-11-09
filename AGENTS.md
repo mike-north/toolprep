@@ -1,7 +1,6 @@
 # Repository instructions
 
 Read this file before work. CLAUDE.md points here so both agents share one contract.
-Historical toolsmith names in the verbatim ecosystem map below read as toolfab.
 
 ## Engineering and ownership
 
@@ -13,7 +12,7 @@ Historical toolsmith names in the verbatim ecosystem map below read as toolfab.
 - API Extractor reports and API Documenter Markdown are required for every public programmatic surface when one exists. Use the shared configuration and root checks. Never invent a product API to make tooling look active. Use syncpack, knip, and Changesets CLI 3.0.3 with its matching supported planner stack.
 - Run pnpm build, pnpm check, and pnpm test before handoff. Release workflows use frozen installs and visible independent owner gates. Gates run before version/publish and again after version changes. npm trusted publishing uses release.yml and environment npm with no npm token. Do not run live setup or publish without explicit authority.
 - Author commits as Mike North <michael.l.north@gmail.com>; use outcome-focused messages, no AI attribution, internal milestones, or codenames.
-- Respect the ecosystem boundaries below. Stop and report work that belongs elsewhere. Product policy allow/deny statements are policy and finding inputs, never a permission enforcement runtime. Consumer verdicts never enter readiness state.
+- Respect the responsibilities in the fenced ecosystem map below. Stop and report work that belongs elsewhere. Product policy allow/deny statements are policy and finding inputs, never a permission enforcement runtime.
 - Engine implementation remains on hold until Mike personally reviews the draft principles and integration guide and the ecosystem provides an engine brief. Policy surface remains draft pending the arc-flow prior-art report and decision. Infrastructure must not resolve these product decisions.
 
 ## Preserve durable intent in code comments
@@ -35,63 +34,220 @@ Enable Remote Control for every Claude session you manage so Mike can observe it
 ## Product founding facts
 
 Founding facts (Mike 2026-11-06):
-- Assessment and readiness layer for agent-authored shell scripts, shebang TypeScript modules, hooks, plugin scripts, MCP server launch commands. ONE semantic reach policy. Author gets fast local feedback; reviewer gets risk signals via SARIF; readiness record contains capability summary, achieved coverage, needed exceptions, host grants required for unattended use.
-- Human judges. toolprep decides nothing: no verdicts, thresholds, gates, approved states. Consumers write their own rules over findings.
-- Owns user-facing policy: draft five families (executes, network, reads, writes, credentials), each allow/deny lists. Exceptions keyed artifact + rule, required reason. Compile to per-language lint presets. At config time report which statements each language preset cannot express. Every finding provenance: deterministic / model-backed / human attestation. Merge SARIF from any source; security agent just another evaluator.
-- Fingerprints content identity AND capability summary: byte change with unchanged reach quiet, same-purpose new host/credential path loud. Diff per-consumer baselines on reassessment, call attention to changes requiring a look. No daemon/watcher/scheduler. Consumer triggers install/update/session start/CI/on-demand.
-- Does NOT own domain evaluators (eslint-sh shell; TS ESLint + typescript-eslint + one rule parsing spawn/exec strings via sh-ast), shell facts (sh-analysis), tool lifecycle/registry/scaffold (toolfab), invocation steering (command-steering purely syntactic; semantic signal needed there emitted downward as a rule). Do not invent the location/API of missing TS rule; record ownership/integration gaps rather than implement it here.
-- Process analysis unit: entrypoint plus in-language imports, findings attributed over import graph. Tool-to-tool composition consumes registry capability summaries at process boundaries, never cross-language analysis. toolprep consumes summaries, does not own registry.
+- See the fenced ecosystem map below for layer responsibilities and assessment contracts.
+- Do not invent the location/API of the missing TypeScript shell-string rule; record the integration gap.
 - First usable version shell AND TypeScript, five families only, no Python, no policy layering, NO third-party runtime dependencies in assessed artifacts (this restriction is not a ban on toolprep's own dependencies).
-- toolfab one consumer, not definition. Rename toolsmith/tool-audit to toolfab/toolprep in product prose; keep historical references clear.
 - Decision-model APIs option, not commitment: structured sh-analysis facts for one command site + relevant command doc slice, narrow questions (writes outside cwd/network/credentials), cache by command/version/argument-shape fingerprint. Deterministic evaluators always first; model answers carry model-backed provenance and never alone pass an artifact (acceptance belongs consumer/human). No exhaustive CLI corpus classifier.
 
 
-<!-- BEGIN ECOSYSTEM RESPONSIBILITY MAP -->
-## Responsibilities across the ecosystem
+<!-- ecosystem-map:begin -->
+# Ecosystem map
 
-This repository is one layer of a five-layer system. Each layer owns one concern; work that belongs to another layer goes there, even when it would be quicker to do it here.
+Map version: 3. This file is kept verbatim, byte for byte, in every repository of the
+ecosystem. It changes only by a decision of the owner (Mike North), with the version number
+raised, and the new text is then copied to every repository in one pass. A copy that differs
+from the others is a defect in that repository, not a local variant. Nothing in this file names
+a branch, a commit, a terminal, a date, or a person other than the owner, so that it never has to
+change for operational reasons.
 
-| Layer | Owns | Must not do |
+## Purpose of the ecosystem
+
+Agents propose tools (small programs) for their own autonomous use. While proposing, the agent
+gets fast feedback on what the tool reaches and whether that fits policy. A human reviews and
+approves quickly, on GitHub. Approved tools become eligible for unattended use, and the human is
+told when an approved tool changes in a way that warrants another look.
+
+Six layers each own one concern, and one delivery component (sarif-to-comment) carries
+results into code review. Work that belongs to another layer goes there, even when
+it would be quicker to do it here. When a needed capability sits in another layer and does not
+exist yet, add it there, or record the gap in that repository, rather than approximating it here.
+
+## Layers
+
+### sh-ast
+
+Owns: shell syntax. A faithful TypeScript binding, through WebAssembly, of our own maintained
+Go fork of mvdan/sh (mike-north/sh): the AST and its types, positions, traversal, printing. The
+grammar itself lives in the fork. Any fix the ecosystem needs in the grammar or lexer lands in
+the fork and arrives here through the binding; we never wait on an upstream mvdan/sh pull
+request being accepted.
+
+Must not: interpret words, resolve commands, track working directories, or express any policy.
+Decide shell structure from source text in TypeScript: where a token, word, quoted string, or
+heredoc body begins and ends is the parser's answer, read from AST nodes and positions, never
+recomputed by scanning the text.
+
+Straying signs: TypeScript that scans shell text to find structure (a lexer, tokenizer, or
+heredoc scanner) anywhere in the ecosystem. A guard that derives every position from sh-ast
+nodes is consumption of the binding and is allowed; if such a guard exists only because the
+binding's positions are imprecise, that imprecision is a sh-ast (or fork) defect to fix in the
+fork.
+
+### sh-analysis
+
+Owns: higher-level syntactic constructs over sh-ast, so that common analysis needs are easy to
+express: word resolution, command sites and argv0, wrapper chains (sudo, env, command, xargs and
+the like), interpreter invocations, working-directory and path facts, each with explicit
+uncertainty. Command and dependency harvesting (what a script invokes) lives here. These are
+facts about the text, not about what a command means: sh-analysis can say "argv0 resolves to
+curl with these arguments"; it never says "this reaches the network".
+
+Must not: parse shell itself, decide what is allowed, format diagnostics, or know about ESLint,
+hosts, or agents.
+
+Straying signs: code that returns a verdict, a severity, or advice instead of a fact.
+
+### eslint-sh
+
+Owns: lint policy for shell files on disk. The ESLint language for shell, rules, presets, fixes,
+and the projection of sh-analysis facts into diagnostics. Exposes the shell evaluator that
+toolprep compiles its policy into.
+
+Must not: intercept commands at run time, reimplement word or command resolution, or approve
+tools.
+
+Straying signs: code that reads hook payloads, sockets, or live commands; a rule that resolves
+words or enumerates commands itself instead of asking sh-analysis.
+
+### command-steering
+
+Owns: invocation-time steering of an agent's shell commands, on syntax alone. The rule schema
+(predicate and action), the engine, host adapters, the daemon and shell shim, decision logs. It
+consumes sh-ast and sh-analysis to canonicalize the command it sees. Rule predicates are
+authored type-safely with celscript (mike-north/celscript) and evaluated as CEL at runtime;
+a predicate may match resolved words and arguments however it likes, regular expressions
+included. It owns the externally registrable rule format that other layers register into, and
+never knows why a rule exists. An "ask" action may be delivered through allw (mike-north/allw),
+the human-in-the-loop primitive, so the human can answer with more than yes or no (for example
+"approve and amend the policy"); steering works without allw, and works best with it.
+
+Must not: build, vet, or approve tools; act as a sandbox or permission system; understand what a
+command means (secrets, network reach, file effects); reimplement parsing or analysis.
+
+Straying signs: code that stages, hashes, or approves a tool; code that runs regular expressions
+over the raw command text to find words or commands instead of asking sh-analysis; a rule
+language of its own instead of CEL; any wish to know what a command means rather than what it
+looks like. A semantic signal steering needs is a rule another layer registers; it is never
+understanding steering grows.
+
+### toolprep
+
+Owns: assessment and readiness of executables a host will run, whoever wrote them (shell
+scripts, shebang'd TypeScript modules, hooks, plugin scripts, MCP server launch commands);
+agent-authored tools are one subject among many. One semantic reach policy, the user-facing
+policy surface: what a program executes, reaches over the network,
+reads, writes, and whether it touches credentials, with allow and deny lists, exceptions keyed
+by subject and rule with a required reason, and compilation of the policy into per-language
+lint presets. A coverage report saying at configuration time which statements a language's
+preset cannot express. Findings for two audiences, the author iterating (fast local feedback)
+and the human reviewer (SARIF on GitHub), each result carrying provenance (deterministic,
+model-backed, or human attestation). Merging SARIF from any evaluator, so a security agent is
+just another evaluator; sarif-to-comment carries the merged SARIF into the pull request review.
+A readiness record per subject with two parts: the capability summary (what the subject
+reaches, in policy terms) and coverage (which policy statements the evaluators could actually
+check for this subject's language, so the reviewer knows what was not looked at). Exceptions
+are the explicit, reviewer-visible bypasses: a rule the author asked to be waived for this
+subject, with the reason, listed in the record rather than hidden. Fingerprints (content
+identity plus capability summary) and diffs against per-consumer baselines on re-assessment,
+so a byte change with the same reach is quiet and a same-purpose change that adds a host or a
+credential path is loud. The analysis unit is a process: an entrypoint plus its in-language
+imports, with results attributed over the import graph.
+
+Must not: decide anything. No verdicts, thresholds, gates, or approved states; the human is the
+judge, and consumers write their own rules over results. Implement a language's analysis
+itself: eslint-sh owns the shell evaluator; ESLint and typescript-eslint own TypeScript, with one
+rule that parses spawn and exec strings through sh-ast. Run as a daemon, watcher, or scheduler;
+consumers trigger re-assessment. Know about tool lifecycle, registries, or scaffolds. Analyze
+across languages: tool-to-tool calls compose over registry capability summaries at process
+boundaries.
+
+Straying signs: a verdict, threshold, or "approved" state computed inside toolprep; a lint rule
+implemented inside toolprep instead of in the language's lint plugin; a classification corpus or
+catalog of commands maintained inside toolprep; a model-backed answer being the only thing that
+passes a subject; a check that applies only when the author is an agent.
+
+### toolfab
+
+Owns: the lifecycle of agent-proposed tools, and the agent guidance around it: the skills and
+instructions by which an agent identifies a need, authors a tool, and curates its toolbox. The
+proposal path an agent walks, staging, the human review and approval handshake, the registry with its pins and capability
+summaries, the toolbox scaffold, and curation: deciding whether a need is met by an existing
+tool, a native command, an extension, a consolidation, a new tool, or a retirement, and mining
+command history for candidates. A toolbox is a scaffolded project (lint, typecheck, tests) with
+a default language and an allowed set. A proposal is a branch and a pull request on the toolbox
+repository; approval is the merge; the registry pin is a commit; revocation is a revert.
+Submit rules over results (for example, a proposal with error-level deterministic results
+cannot be submitted) are toolfab's. toolfab calls toolprep at proposal time for results and the
+readiness record, attaches the record to the approval, and calls toolprep again on
+re-assessment to learn that an approved tool has drifted. toolfab registers rule instances
+("when you see this shape, suggest this tool") through command-steering's rule format, as any
+power user would; the only difference is that its use results in new command-line tools
+appearing. Where allw is present, a steering "ask" may offer "approve for now, and build a tool
+for this" as a single answer, which toolfab turns into a proposal.
+
+Must not: assess, fingerprint, or compute readiness itself; grow its own checker; match or
+steer commands at invocation time; define its own rule or matcher format.
+
+Straying signs: code that decides what to do with a command an agent is about to run; a lint or
+reach check implemented inside toolfab; a capability summary computed anywhere but from
+toolprep's readiness record.
+
+### sarif-to-comment (delivery component)
+
+Owns: turning SARIF into a code review: results become review comments on the pull request, at
+the lines they concern. It is how toolprep's merged SARIF, and any other SARIF in the
+ecosystem, reaches the human reviewer on GitHub.
+
+Must not: evaluate, filter by policy, or decide; it renders what it is given.
+
+## Interfaces
+
+| Consumer | Provider | What crosses the boundary |
 |---|---|---|
-| **sh-ast** | Shell syntax: a faithful TypeScript binding, via WASM, of the maintained Go fork of mvdan/sh (mike-north/sh). The grammar itself lives in that fork; sh-ast owns the binding, the AST and its types, positions, traversal, printing. Grammar or lexer changes go to the fork and arrive here through the binding. | Interpret words, resolve commands, track working directories, or express any policy. Reimplement any part of the grammar in TypeScript. |
-| **sh-analysis** | Observations over sh-ast syntax: word resolution, command sites and argv0, wrapper chains (sudo, env, command, xargs and the like), interpreter invocations, working-directory and path facts, each with explicit uncertainty. Facts only. | Parse shell itself, decide what is allowed, format diagnostics, or know about ESLint, hosts, or agents. |
-| **eslint-sh** | Lint policy for shell files on disk: the ESLint language, rules, presets, fixes, and the projection of sh-analysis facts into diagnostics. | Intercept commands at run time, reimplement word or command resolution, or approve tools. |
-| **command-steering** | Invocation-time steering of an agent's shell commands: the rule schema (matcher and action), the engine, host adapters, the daemon and shell shim, decision logs. Consumes sh-ast and sh-analysis for canonicalization. Owns the rule format that other layers register into. | Build, vet, or approve tools; act as a sandbox or permission system; reimplement parsing or analysis. |
-| **toolsmith** | The lifecycle of agent-proposed narrow tools: proposal, feedback during proposal, staging, human approval, the registry, revocation. Registers rule instances into command-steering's format and consumes eslint-sh for proposal analysis. | Match or steer commands at invocation time; define its own rule or matcher format. |
+| sh-analysis | sh-ast | AST nodes, positions, traversal |
+| eslint-sh | sh-ast | parsing of shell files for the ESLint language |
+| eslint-sh | sh-analysis | facts (word resolution, command sites, wrappers) projected into diagnostics |
+| command-steering | sh-ast, sh-analysis | canonical syntactic shape of the invoked command |
+| toolprep | eslint-sh | the shell evaluator preset that toolprep's policy compiles into |
+| toolprep | ESLint, typescript-eslint, sh-ast | the TypeScript evaluator; sh-ast parses spawn and exec strings |
+| toolprep | any evaluator | SARIF to merge, with provenance |
+| sarif-to-comment | toolprep, any evaluator | merged SARIF rendered as pull request review comments |
+| toolfab | toolprep | results, readiness record, re-assessment and drift against toolfab's baseline |
+| toolfab | command-steering | rule instances registered in steering's external rule format |
+| command-steering, toolfab | celscript | type-safe authoring of predicates, CEL evaluation at runtime |
+| command-steering, toolfab | allw | human-in-the-loop answers for "ask" and approval, optional |
+| any consumer | toolprep | results, readiness record, fingerprints; harness audits, lead acceptance of branches, a repository's own scripts |
 
-Signs an implementation has strayed, each a reason to stop and move the work:
+Every arrow points downward in the list above. A layer never depends on a layer below it in
+this table's consumer column, and never on a consumer of itself.
 
-- A shell lexer, tokenizer, or heredoc handling written in TypeScript anywhere (grammar changes belong in the Go fork that sh-ast binds).
-- sh-analysis code that returns a verdict, a severity, or advice instead of a fact.
-- eslint-sh code that reads hook payloads, sockets, or live commands.
-- command-steering code that stages, hashes, or approves a tool, or that inspects words by regex instead of asking sh-analysis.
-- toolsmith code that decides what to do with a command an agent is about to run.
+## Glossary
 
-When a needed capability sits in another layer and does not exist yet, add it there (or record the gap in that repository) rather than approximating it here.
+Terms that SARIF already defines keep SARIF's name and meaning (result, rule, level, run,
+location); the ecosystem adds names only where SARIF has none or where its word would collide
+with a tool in toolfab's sense.
 
-## Clarification (2026-11-06, lead of leads)
-
-The prohibition on TypeScript lexing, tokenizing and heredoc handling targets reimplementing
-grammar: scanning source text to decide where tokens, words or heredoc bodies begin and end.
-A guard that derives every position from sh-ast nodes (for example, checking that the text at
-the end of a `Redirect.Hdoc` range is the redirect's delimiter before shortening an edit) is
-consumption of the binding, not reimplementation, and is allowed. When such a guard exists
-only because the binding's positions are imprecise, that imprecision is a sh-ast (or Go fork)
-defect to report and fix upstream, so the guard can eventually be deleted.
-
-Command and dependency harvesting (enumerating command sites, argv0, wrappers, what a script
-invokes) is sh-analysis's responsibility. Design documents in eslint-sh that assign it to
-`ast-services` predate the split; they describe extraction debt, not a competing boundary.
-
-## Addendum (2026-11-06): toolprep, a sixth layer
-
-| Layer | Owns | Must not do |
-|---|---|---|
-| **toolprep** | One semantic reach policy for agent-authored executables (what they execute, reach over the network, read, write, and whether they touch credentials), compiled into per-language lint presets; exceptions with required reasons; coverage reporting; provenance on findings; merging SARIF from any evaluator. Produces findings for the author and the reviewer. | Decide anything: no verdicts, gates or approvals (the human judges; consumers such as toolsmith write their own rules over findings). Implement a language's analysis itself (eslint-sh owns the shell evaluator; ESLint and typescript-eslint own TypeScript). Run or schedule jobs. Know about tool lifecycle or registries. |
-
-Straying signs: a verdict, threshold or "approved" state computed inside toolprep; a lint rule implemented inside toolprep rather than in the language's lint plugin; command-steering wanting to know what a command *means* (secrets, network) rather than what it *looks like*, which is a rule toolprep should emit downward, never understanding steering should grow.
-
-## Rename (2026-11-06): toolsmith is now toolfab
-
-Mike renamed the tool-lifecycle layer from toolsmith to toolfab (fabricate, and fabulous). Every "toolsmith" above reads as toolfab. The rename of the ai-plugins plugin and package, the dotfiles steering hook that points at it, and the "propose a narrow tool" wording in command-steering docs is a hard rename with no alias, per the no-backward-compat rule, and is a separate piece of work to be briefed through the ai-plugins lead when Mike says so.
-<!-- END ECOSYSTEM RESPONSIBILITY MAP -->
+- subject: one executable toolprep assesses, identified by content. (SARIF's own word for a file
+  a result points at is too general, so it is not used for this.)
+- process: toolprep's analysis unit, an entrypoint plus its in-language imports.
+- fact: an observation sh-analysis makes over syntax, with explicit uncertainty, carrying no judgment.
+- result: SARIF's word for one statement about a subject, with location, rule, level, and provenance.
+- rule (assessment): SARIF's word for the policy statement a result violates; a toolprep policy compiles into rules.
+- level: SARIF's word for a result's severity: error, warning, note.
+- provenance: how a result was produced: deterministic, model-backed, or human attestation.
+- evaluator: what SARIF calls the tool that produced a run; the ecosystem says evaluator because
+  "tool" means a toolfab tool. eslint-sh and typescript-eslint presets are the first evaluators, a
+  security agent is another.
+- policy: toolprep's single semantic reach statement: execute, network, read, write, credentials, each with allow and deny lists.
+- exception: an explicit, reviewer-visible bypass of one rule for one subject, with a required reason.
+- coverage: which policy statements a language's preset can express, reported at configuration time.
+- readiness record: toolprep's per-subject summary: capability summary, coverage, and the exceptions in force.
+- capability summary: the reach of a subject in policy terms, part of the readiness record and of the fingerprint.
+- fingerprint: content identity plus capability summary; the thing toolprep diffs on re-assessment.
+- baseline: a consumer's recorded fingerprint for a subject, against which drift is reported.
+- rule (steering): a predicate and an action in command-steering's format; the predicate is CEL, authored with celscript, and matches shape only.
+- rule instance: one registered rule, for example toolfab's "suggest this tool for this shape".
+- toolbox: a toolfab-scaffolded project holding tools, with a default language and an allowed set.
+- proposal, approval, pin, revocation: a pull request on the toolbox, its merge, the merge commit recorded in the registry, and a revert.
+- judge: the human. No layer decides; layers inform. allw is the optional primitive that puts the question in front of the judge with richer answers than yes or no.
+<!-- ecosystem-map:end -->
