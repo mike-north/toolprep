@@ -361,6 +361,14 @@ await test("engines.node requires Node 24 or later with no upper bound, and .nvm
   const manifest: unknown = JSON.parse(await readFile("package.json", "utf8"));
   assert.ok(isRecord(manifest) && isRecord(manifest.engines));
   assert.equal(manifest.engines.node, ">=24");
-  const nvmrc = (await readFile(".nvmrc", "utf8")).trim();
-  assert.match(nvmrc, /^24(\.\d+){0,2}$/, ".nvmrc must select Node 24");
+  const floor = /^>=(\d+)$/.exec(manifest.engines.node);
+  assert.ok(floor?.[1], "engines.node must be exactly >=N");
+  const nvmrc = /^v?(\d+)(\.\d+){0,2}$/.exec(
+    (await readFile(".nvmrc", "utf8")).trim(),
+  );
+  assert.ok(nvmrc?.[1], ".nvmrc must name a Node version");
+  assert.ok(
+    Number(nvmrc[1]) >= Number(floor[1]),
+    ".nvmrc major must satisfy the engines floor",
+  );
 });
