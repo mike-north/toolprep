@@ -2,7 +2,7 @@
 
 Toolprep prepares the evidence a human needs to judge an executable a host will run, whoever wrote it; agent-authored tools are one subject among many. An author gets fast local feedback; a reviewer gets risk signals through SARIF; a consumer gets a readiness record describing capabilities, achieved coverage, needed exceptions, and host grants required for unattended use. Toolprep decides nothing. It computes no verdict, threshold, gate, or approved state.
 
-This is a documentation draft for Mike's review. The founding decisions below come from Mike's November 6, 2026 direction; they describe intended contracts, not demonstrated implementation. The [integration guide](integration-guide.md) develops the end-to-end journeys that imply delivery scope. The policy surface remains a draft pending the arc-flow prior-art report and subsequent decisions. Neither document authorizes engine work.
+This is a documentation draft for maintainer review. The founding decisions below describe intended contracts, not demonstrated implementation. The [integration guide](integration-guide.md) develops the end-to-end journeys that imply delivery scope. The policy surface remains a draft pending the arc-flow prior-art report and subsequent decisions. Neither document authorizes engine work.
 
 ## What we solve for
 
@@ -92,4 +92,4 @@ Historical ecosystem materials call toolfab “toolsmith” and toolprep “tool
 
 The guide's journeys supply intended outcomes for later tests. Before software implementation, write tests that distinguish unsupported policy from supported policy, provenance from certainty, content changes from reach changes, and permission patterns from actual reach. Cover unresolved imports, absent summaries, evaluator failure, and per-consumer baselines as well as successful assessments.
 
-Documentation checks establish consistency and usable links, not implemented behavior. A future local evaluator test will not establish host permission coverage or a human's acceptance. Keep those evidence boundaries visible in reports and durable semantic intent in code comments. Every package stays in the 0.x series until Mike declares the shape stable; before the first usable version, make changes cleanly without compatibility shims or aliases.
+Documentation checks establish consistency and usable links, not implemented behavior. A future local evaluator test will not establish host permission coverage or a human's acceptance. Keep those evidence boundaries visible in reports and durable semantic intent in code comments. Every package stays in the 0.x series until the package contracts are declared stable, with no override; before the first usable version, make changes cleanly without compatibility shims or aliases.
