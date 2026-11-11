@@ -1,6 +1,6 @@
 # Repository tooling
 
-Use Node 24 and pnpm 11.28.10. Install with `pnpm install --frozen-lockfile`, then run `pnpm build`, `pnpm check`, and `pnpm test`. Maintained scripts and tests use strict TypeScript, including type-aware linting. Every suppression needs its own reason. Fixtures live under .tmp/ and are removed after tests.
+Use Node.js 24 or later and pnpm 11.28.10. Install with `pnpm install --frozen-lockfile`, then run `pnpm build`, `pnpm check`, and `pnpm test`. Maintained scripts and tests use strict TypeScript, including type-aware linting. Every suppression needs its own reason. Fixtures live under .tmp/ and are removed after tests.
 
 `pnpm check:changesets` rejects major release declarations independently of `pnpm check:versions`, which validates every source package manifest and every next release from the supported Changesets planner. Privacy and workspace globs do not exempt manifests. The 0.x policy has no bypass. The planner reads present changesets, config, packages and prerelease state, without depending on Git history. CLI status is an independent test oracle, not the gate. With CLI 3.0.3 and planner 7.0.0, tested dependency-only and peer propagation is patch; fixed/linked groups can synchronize versions. Tests make no claim that minor-only intent infers a major bump.
 

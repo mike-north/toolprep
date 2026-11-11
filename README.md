@@ -62,7 +62,7 @@ The drafts describe intended contracts, not available behavior.
 
 ## Building and checking
 
-Requires Node.js 24 and [pnpm](https://pnpm.io); the pnpm version is pinned by `packageManager` in
+Requires Node.js 24 or later and [pnpm](https://pnpm.io); the pnpm version is pinned by `packageManager` in
 `package.json` and is available through [corepack](https://nodejs.org/api/corepack.html).
 
 ```sh
