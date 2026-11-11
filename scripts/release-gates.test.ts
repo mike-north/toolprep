@@ -22,7 +22,17 @@ import { fileURLToPath } from "node:url";
 const policy =
   /stays in the 0\.x series until the owner declares the shape stable.*no override flag/is;
 const gate = resolve("scripts/check-release.ts");
-const config = await readFile(".changeset/config.json", "utf8");
+/**
+ * Gate fixtures exercise version planning, not changelog rendering. The repository
+ * generator queries GitHub and needs a token, so fixtures use the built-in generator.
+ */
+const baseConfig: unknown = JSON.parse(
+  await readFile(".changeset/config.json", "utf8"),
+);
+const config = JSON.stringify({
+  ...(isRecord(baseConfig) ? baseConfig : {}),
+  changelog: "@changesets/cli/changelog",
+});
 
 /** Isolate fixture writes inside this worktree and remove them even on failure. */
 async function fixture(
@@ -842,7 +852,7 @@ await test("production version command synchronizes exact workspace dependency l
     // The copied virtual-store lock describes the test harness's external
     // dependencies, not this fixture's workspace-only release graph.
     await rm(join(root, "node_modules/.pnpm/lock.yaml"));
-    const version = run(["version:packages"]);
+    const version = run(["version-packages"]);
     assert.equal(version.status, 0, version.stdout + version.stderr);
     context.diagnostic(
       `Production version command:\n${version.stdout}${version.stderr}`,
