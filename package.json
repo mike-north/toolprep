@@ -18,7 +18,7 @@
     "check:versions": "node scripts/check-release.ts versions",
     "test": "node --test scripts/*.test.ts",
     "test:release-gates": "node --test scripts/release-gates.test.ts",
-    "version:packages": "pnpm check:release && changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile && pnpm check:release",
+    "version-packages": "pnpm check:release && changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile && pnpm check:release",
     "build": "pnpm -r --if-present build",
     "build:docs": "node scripts/api.ts update",
     "check:lint-ts": "eslint . --max-warnings 0",
@@ -29,12 +29,12 @@
     "test:tooling": "node --test scripts/tooling.test.ts",
     "test:api": "node --test scripts/api.test.ts",
     "test:publishing": "node --test scripts/publishing.test.ts",
-    "release:publish": "pnpm check:release && node scripts/publish.ts .tmp/publish-plan.json",
-    "release:plan": "pnpm check:release && node scripts/publishing.ts plan",
+    "release": "pnpm build && pnpm check && pnpm test && pnpm check:release && git diff --exit-code && changeset publish",
     "check:publishing": "node scripts/publishing.ts check"
   },
   "devDependencies": {
     "@changesets/assemble-release-plan": "7.0.0",
+    "@changesets/changelog-github": "0.7.0",
     "@changesets/cli": "3.0.3",
     "@changesets/config": "4.0.1",
     "@changesets/pre": "3.0.0",
