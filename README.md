@@ -37,12 +37,12 @@ toolprep is one layer of a small ecosystem in which each layer owns one concern:
 | Layer | Owns |
 |---|---|
 | [sh-ast](https://github.com/mike-north/sh-ast) | Shell syntax: a typed syntax tree, positions, traversal and printing. |
-| [sh-analysis](https://github.com/mike-north/sh-analysis) | Facts about shell text: word resolution, command sites, wrapper chains, with explicit uncertainty. |
+| sh-analysis | Facts about shell text: word resolution, command sites, wrapper chains, with explicit uncertainty. |
 | eslint-sh | Lint policy for shell files, and the shell evaluator toolprep compiles its policy into. |
 | command-steering | Invocation-time steering of an agent's shell commands, on syntax alone. |
 | **toolprep** | Assessment and readiness of executables: policy, findings, readiness records, fingerprints. |
 | toolfab | The lifecycle of agent-proposed tools: proposal, review, approval, registry and curation. It calls toolprep for results and readiness. |
-| sarif-to-comment | Delivery: renders SARIF as pull request review comments. |
+| [sarif-to-comment](https://github.com/mike-north/sarif-to-comment) | Delivery: renders SARIF as pull request review comments. |
 
 toolprep does not implement a language's analysis itself. Shell goes through eslint-sh, and
 TypeScript through ESLint and typescript-eslint. Any consumer can use toolprep's results, readiness
