@@ -22,9 +22,7 @@ Examples of problems worth reporting privately:
 - Tooling in this repository that could be made to execute untrusted input or leak credentials.
 
 Bugs in the shell parser or in command and word analysis usually belong to
-[sh-ast](https://github.com/mike-north/sh-ast/security) or
-[sh-analysis](https://github.com/mike-north/sh-analysis/security); tell us too if toolprep is
-affected.
+sh-ast or sh-analysis; tell us too if toolprep is affected.
 
 ## Supported versions
 
