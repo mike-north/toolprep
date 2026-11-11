@@ -349,3 +349,18 @@ await test("maintained JavaScript is rejected rather than omitted from strict po
     );
   }
 });
+
+/**
+ * The engines range is the repository's runtime contract: scripts run .ts files through Node's
+ * native type stripping, which sets a floor at Node 24 but no ceiling. CI installs the Node
+ * version named by .nvmrc, so its major must satisfy the range it is meant to exercise.
+ *
+ * @see https://docs.npmjs.com/cli/configuring-npm/package-json#engines
+ */
+await test("engines.node requires Node 24 or later with no upper bound, and .nvmrc agrees", async () => {
+  const manifest: unknown = JSON.parse(await readFile("package.json", "utf8"));
+  assert.ok(isRecord(manifest) && isRecord(manifest.engines));
+  assert.equal(manifest.engines.node, ">=24");
+  const nvmrc = (await readFile(".nvmrc", "utf8")).trim();
+  assert.match(nvmrc, /^24(\.\d+){0,2}$/, ".nvmrc must select Node 24");
+});

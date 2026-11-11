@@ -23,7 +23,7 @@ implementing or reviewing a change. Product intent lives in
   and record actual failing tests before implementation, then green checks. Every bug fix has
   regression coverage at the right layer.
 - All new executable logic is strict TypeScript, including tests. No JavaScript or unsigned native
-  helpers. The existing shell setup script retains its entrypoint role. Node 24 and pnpm are
+  helpers. The existing shell setup script retains its entrypoint role. Node 24 or later and pnpm are
   required.
 - No explicit or implicit any, unsafe any operations, or unsafe narrowing assertions without an
   explicit justified directive. Every eslint-disable requires a reason and must be used. Do not

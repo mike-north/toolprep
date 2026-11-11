@@ -364,3 +364,84 @@ await test("API rejects unsupported typesVersions instead of inferring an entryp
     });
   }
 });
+
+/**
+ * A package added under packages/ must be discovered and held to the report contract by the
+ * root check alone: nothing outside the new package directory may need to change, and a
+ * public package without configuration or a committed report must fail rather than be skipped.
+ */
+await test("a newly added public workspace package is checked with no change outside its directory", async () => {
+  await mkdir(".tmp", { recursive: true });
+  const root = await mkdtemp(resolve(".tmp/api-discovery-"));
+  try {
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "fixture", version: "0.0.0", private: true }),
+    );
+    await writeFile(
+      join(root, "pnpm-workspace.yaml"),
+      "packages:\n  - packages/*\n",
+    );
+    await copyFile(
+      "api-extractor-base.json",
+      join(root, "api-extractor-base.json"),
+    );
+    await symlink(resolve("node_modules"), join(root, "node_modules"));
+    // The root-level files above are the only workspace setup; everything below is one package.
+    const baseline = api(root, "check");
+    assert.equal(baseline.status, 0, baseline.stdout + baseline.stderr);
+    assert.match(baseline.stdout, /no public programmatic surfaces/i);
+
+    const pkg = join(root, "packages/newcomer");
+    await mkdir(join(pkg, "dist"), { recursive: true });
+    await writeFile(
+      join(pkg, "package.json"),
+      JSON.stringify({
+        name: "newcomer",
+        version: "0.1.0",
+        types: "./dist/index.d.ts",
+      }),
+    );
+    await writeFile(
+      join(pkg, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["dist/*.d.ts"],
+      }),
+    );
+    await writeFile(
+      join(pkg, "dist/index.d.ts"),
+      "/** Return a greeting. @public */\nexport declare function greet(): string;\n",
+    );
+
+    const unconfigured = api(root, "check");
+    assert.notEqual(
+      unconfigured.status,
+      0,
+      "an unconfigured package is not skipped",
+    );
+    assert.match(
+      unconfigured.stdout + unconfigured.stderr,
+      /api-extractor\.json/,
+    );
+
+    await writeFile(
+      join(pkg, "api-extractor.json"),
+      JSON.stringify({ extends: "../../api-extractor-base.json" }),
+    );
+    const unreported = api(root, "check");
+    assert.notEqual(
+      unreported.status,
+      0,
+      "a package with no committed report fails",
+    );
+    assert.match(unreported.stdout + unreported.stderr, /api report drift/i);
+
+    assert.equal(api(root, "update").status, 0);
+    const covered = api(root, "check");
+    assert.equal(covered.status, 0, covered.stdout + covered.stderr);
+    assert.match(covered.stdout, /Checked 1 API surfaces/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

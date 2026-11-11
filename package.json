@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.28.10",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=24"
   },
   "scripts": {
     "check": "pnpm --filter toolprep run --parallel --no-bail --aggregate-output '/^check:(packages|workspace)$/'",
