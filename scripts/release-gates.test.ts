@@ -127,6 +127,19 @@ function check(root: string, mode: string, fails: boolean): string {
   return output;
 }
 
+/**
+ * The repository states its private-package handling instead of inheriting the Changesets
+ * default: private packages are neither versioned nor tagged. Release fixtures copy this
+ * configuration, so the gates are exercised under the same setting.
+ */
+await test("changeset config pins private packages to neither versioned nor tagged", () => {
+  assert.ok(isRecord(baseConfig));
+  assert.deepEqual(baseConfig.privatePackages, {
+    version: false,
+    tag: false,
+  });
+});
+
 await test("G1 rejects a major changeset", async () => {
   await fixture("0.2.0", "major", (root) => {
     check(root, "changesets", true);
