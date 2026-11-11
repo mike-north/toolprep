@@ -1,19 +1,63 @@
-# Repository instructions
+# Contributor and coding-agent instructions
 
-Read this file before work. CLAUDE.md points here so both agents share one contract.
+These rules apply to everyone who changes or reviews this repository: maintainers, outside
+contributors, and coding agents. For setup and the contribution workflow see
+[CONTRIBUTING.md](CONTRIBUTING.md); for vulnerability reports see [SECURITY.md](SECURITY.md).
 
-## Engineering and ownership
+toolprep assesses executables a host will run (shell scripts and shebang'd TypeScript modules
+first) and reports what they reach, in policy terms, as findings and a readiness record. Its
+responsibilities and boundaries are defined in the ecosystem map below. Read it before
+implementing or reviewing a change. Product intent lives in
+[docs/product-principles.md](docs/product-principles.md) and
+[docs/integration-guide.md](docs/integration-guide.md); tooling details are in
+[docs/tooling.md](docs/tooling.md).
 
-- Mike North alone removes the 0.x release check when contracts are stable. There is no override flag. All manifests, private and public, root and workspace and outside workspace globs, must have valid 0.x SemVer; every projected release is checked too. Major changesets fail independently.
-- Before the first usable release, make breaking changes cleanly: no compatibility aliases, shims, re-exports, or deprecation periods.
-- Tests first: derive meaningful expected outcomes from specifications or intended behavior. Run and record actual failing tests before implementation, then green checks. Every bug fix has regression coverage at the right layer.
-- All new executable logic is strict TypeScript, including tests. No JavaScript or unsigned native helpers. The existing shell setup script retains its entrypoint role. Node 24 and pnpm are required.
-- No explicit or implicit any, unsafe any operations, or unsafe narrowing assertions without an explicit justified directive. Every eslint-disable requires a reason and must be used. Do not bypass strict test compilation.
-- API Extractor reports and API Documenter Markdown are required for every public programmatic surface when one exists. Use the shared configuration and root checks. Never invent a product API to make tooling look active. Use syncpack, knip, and Changesets CLI 3.0.3 with its matching supported planner stack.
-- Run pnpm build, pnpm check, and pnpm test before handoff. Release workflows use frozen installs and visible independent owner gates. Gates run before version/publish and again after version changes. npm trusted publishing uses release.yml and environment npm with no npm token. Do not run live setup or publish without explicit authority.
-- Author commits as Mike North <michael.l.north@gmail.com>; use outcome-focused messages, no AI attribution, internal milestones, or codenames.
-- Respect the responsibilities in the fenced ecosystem map below. Stop and report work that belongs elsewhere. Product policy allow/deny statements are policy and finding inputs, never a permission enforcement runtime.
-- Engine implementation remains on hold until Mike personally reviews the draft principles and integration guide and the ecosystem provides an engine brief. Policy surface remains draft pending the arc-flow prior-art report and decision. Infrastructure must not resolve these product decisions.
+## Engineering rules
+
+- The 0.x release check stays in place until contracts are stable, and it has no override flag.
+  All manifests, private and public, root and workspace and outside workspace globs, must have
+  valid 0.x SemVer; every projected release is checked too. Major changesets fail independently.
+- Before the first usable release, make breaking changes cleanly: no compatibility aliases, shims,
+  re-exports, or deprecation periods.
+- Tests first: derive meaningful expected outcomes from specifications or intended behavior. Run
+  and record actual failing tests before implementation, then green checks. Every bug fix has
+  regression coverage at the right layer.
+- All new executable logic is strict TypeScript, including tests. No JavaScript or unsigned native
+  helpers. The existing shell setup script retains its entrypoint role. Node 24 and pnpm are
+  required.
+- No explicit or implicit any, unsafe any operations, or unsafe narrowing assertions without an
+  explicit justified directive. Every eslint-disable requires a reason and must be used. Do not
+  bypass strict test compilation.
+- API Extractor reports and API Documenter Markdown are required for every public programmatic
+  surface when one exists. Use the shared configuration and root checks. Never invent a product
+  API to make tooling look active. Use syncpack, knip, and Changesets CLI 3.0.3 with its matching
+  supported planner stack.
+- Run `pnpm build`, `pnpm check`, and `pnpm test` before handing off a change. Release workflows
+  use frozen installs and visible independent gates, which run before version and publish and again
+  after version changes. npm trusted publishing uses `release.yml` and environment `npm` with no npm
+  token. Do not run live setup or publish without maintainer authorization.
+- Commit messages describe outcomes. Do not add generated attribution trailers, internal
+  milestones, or codenames.
+- Respect the responsibilities in the fenced ecosystem map below. Stop and report work that belongs
+  elsewhere. Product policy allow and deny statements are policy and finding inputs, never a
+  permission enforcement runtime.
+
+## Current product scope
+
+- Engine implementation does not start until the product principles and integration guide are
+  accepted and an engine design is agreed. The policy surface stays a draft until prior-art research
+  and a decision settle it. Infrastructure work must not resolve these product decisions.
+- The first usable version covers shell and TypeScript, with the five policy families only. It has
+  no Python support, no policy layering, and no third-party runtime dependencies in assessed
+  artifacts. That restriction does not apply to toolprep's own dependencies.
+- The TypeScript rule that parses shell strings passed to spawn and exec does not yet have a known
+  location or API. Do not invent either; record the integration gap instead.
+- Decision-model APIs are an option, not a commitment. If pursued: pass structured sh-analysis facts
+  for one command site plus the relevant slice of command documentation, ask narrow questions
+  (writes outside the working directory, network, credentials), and cache by a fingerprint of
+  command, version, and argument shape. Deterministic evaluators always run first. Model answers
+  carry model-backed provenance and never alone pass a subject; acceptance belongs to the consumer
+  or a human. There is no exhaustive CLI corpus classifier.
 
 ## Preserve durable intent in code comments
 
@@ -22,23 +66,6 @@ Read this file before work. CLAUDE.md points here so both agents share one contr
 - Keep task progress, milestone status, temporary implementation narratives, and completion notes in work records rather than code comments. Such details quickly become stale and can mislead later contributors and agents.
 - Use documented intent to assess whether a proposed change belongs in an abstraction. When a change substantially expands its purpose or responsibilities, consider a new abstraction that composes existing ones instead of adding modes or unrelated responsibilities to the existing abstraction.
 - Update comments when the actual semantic contract changes. Stable intent should guide evolution, not preserve an obsolete description.
-
-## Copilot review permission
-
-You may always request GitHub Copilot reviews on Mike's pull requests, including in private repositories. This authorizes Copilot to process the repository code for that review; do not ask for separate permission for the review request.
-
-## Claude Remote Control
-
-Enable Remote Control for every Claude session you manage so Mike can observe its work. Standing authorization applies; do not ask again. Use `/remote-control` in an interactive session and verify that it is active. Preserve the same conversation and its work when a supported interactive resume is necessary.
-
-## Product founding facts
-
-Founding facts (Mike 2026-11-06):
-- See the fenced ecosystem map below for layer responsibilities and assessment contracts.
-- Do not invent the location/API of the missing TypeScript shell-string rule; record the integration gap.
-- First usable version shell AND TypeScript, five families only, no Python, no policy layering, NO third-party runtime dependencies in assessed artifacts (this restriction is not a ban on toolprep's own dependencies).
-- Decision-model APIs option, not commitment: structured sh-analysis facts for one command site + relevant command doc slice, narrow questions (writes outside cwd/network/credentials), cache by command/version/argument-shape fingerprint. Deterministic evaluators always first; model answers carry model-backed provenance and never alone pass an artifact (acceptance belongs consumer/human). No exhaustive CLI corpus classifier.
-
 
 <!-- ecosystem-map:begin -->
 # Ecosystem map
