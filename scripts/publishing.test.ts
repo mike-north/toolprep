@@ -56,40 +56,151 @@ await test("CI validates every push and PR while release runs only for pushes to
   const source = await readFile(".github/workflows/release.yml", "utf8");
   const workflow = record(parse(source));
   assert.deepEqual(record(workflow.on), { push: { branches: ["main"] } });
+  // No authority by default: each job below is granted only what it needs.
+  assert.deepEqual(workflow.permissions, {});
+  assert.doesNotMatch(source, /NPM_TOKEN|NODE_AUTH_TOKEN|npm_config_/i);
+  assert.doesNotMatch(
+    source,
+    /changesets\/action@/,
+    "no root action; sub-actions only",
+  );
   const jobs = record(workflow.jobs);
-  assert.deepEqual(Object.keys(jobs), ["release"]);
-  const job = record(jobs.release);
-  assert.equal(job.if, "github.repository == 'mike-north/toolprep'");
-  assert.equal(job["runs-on"], "ubuntu-latest");
-  assert.equal(job.environment, "npm");
-  assert.deepEqual(job.permissions, {
+  assert.deepEqual(Object.keys(jobs), ["select-mode", "version", "publish"]);
+  const guard = "github.repository == 'mike-north/toolprep'";
+
+  const selectMode = record(jobs["select-mode"]);
+  assert.equal(selectMode.if, guard);
+  assert.deepEqual(selectMode.permissions, { contents: "read" });
+  assert.equal(selectMode.environment, undefined);
+  assert.deepEqual(selectMode.outputs, {
+    mode: "${{ steps.select-mode.outputs.mode }}",
+  });
+
+  const version = record(jobs.version);
+  assert.equal(
+    version.if,
+    `${guard} && needs.select-mode.outputs.mode == 'version'`,
+  );
+  assert.equal(version.needs, "select-mode");
+  // The version commit and pull request need contents and pull-requests; never OIDC.
+  assert.deepEqual(version.permissions, {
     contents: "write",
     "pull-requests": "write",
+  });
+  assert.equal(version.environment, undefined);
+
+  const publish = record(jobs.publish);
+  assert.equal(
+    publish.if,
+    `${guard} && needs.select-mode.outputs.mode == 'publish'`,
+  );
+  assert.equal(publish.needs, "select-mode");
+  assert.equal(publish["runs-on"], "ubuntu-latest");
+  // npm trusts this environment name; it stays on the publishing job only.
+  assert.equal(publish.environment, "npm");
+  // Tags and GitHub Releases need contents: write; trusted publishing needs the OIDC token.
+  assert.deepEqual(publish.permissions, {
+    contents: "write",
     "id-token": "write",
   });
-  assert.doesNotMatch(source, /NPM_TOKEN|NODE_AUTH_TOKEN|npm_config_/i);
-  assert.ok(Array.isArray(job.steps));
-  const steps = job.steps.map((step: unknown) => record(step));
-  const commands = steps.map((step) => step.run);
-  const installIndex = commands.indexOf("pnpm install --frozen-lockfile");
-  const actionIndex = steps.findIndex(
-    (step) => step.uses === "changesets/action@v1",
-  );
-  assert.ok(installIndex >= 0, "install must be frozen");
-  assert.ok(actionIndex > installIndex, "the action runs after the install");
-  assert.ok(
-    steps.some(
+
+  // changesets/action v2.1.2: sub-actions share one pinned commit.
+  const pin = "ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2";
+  const stepsOf = (job: Record<string, unknown>) => {
+    assert.ok(Array.isArray(job.steps));
+    return job.steps.map((step: unknown) => record(step));
+  };
+  const actionStep = (job: Record<string, unknown>, name: string) => {
+    const matches = stepsOf(job).filter(
       (step) =>
-        step.uses === "actions/setup-node@v6" &&
-        record(step.with)["node-version-file"] === ".nvmrc",
+        typeof step.uses === "string" &&
+        step.uses.startsWith(`changesets/action/${name}@`),
+    );
+    assert.equal(matches.length, 1, `${name} appears once`);
+    return record(matches[0]);
+  };
+  const SHA = "ae32849d5ba541f9ae29e40e22a623bc13562f51";
+  assert.equal(
+    actionStep(selectMode, "select-mode").uses,
+    `changesets/action/select-mode@${SHA}`,
+  );
+  assert.equal(
+    actionStep(version, "version").uses,
+    `changesets/action/version@${SHA}`,
+  );
+  assert.equal(
+    actionStep(publish, "publish").uses,
+    `changesets/action/publish@${SHA}`,
+  );
+  assert.equal(actionStep(selectMode, "select-mode").id, "select-mode");
+  assert.equal(
+    source.split(`@${pin}`).length - 1,
+    3,
+    "each use carries the version comment",
+  );
+
+  assert.deepEqual(record(actionStep(version, "version").with), {
+    "github-token": "${{ secrets.GITHUB_TOKEN }}",
+    script: "pnpm version-packages",
+    "commit-message": "Version Packages",
+    "pr-title": "Version Packages",
+  });
+  // Tags and GitHub Releases are created by the publish sub-action; both are explicit.
+  assert.deepEqual(record(actionStep(publish, "publish").with), {
+    "github-token": "${{ secrets.GITHUB_TOKEN }}",
+    script: "pnpm release",
+    "create-github-releases": true,
+    "push-git-tags": true,
+  });
+
+  for (const [name, job] of [
+    ["select-mode", selectMode],
+    ["version", version],
+    ["publish", publish],
+  ] as const) {
+    const steps = stepsOf(job);
+    const commands = steps.map((step) => step.run);
+    const installIndex = commands.indexOf("pnpm install --frozen-lockfile");
+    const gateIndex = commands.indexOf("pnpm check:release");
+    const actionIndex = steps.findIndex(
+      (step) =>
+        typeof step.uses === "string" &&
+        step.uses.startsWith("changesets/action/"),
+    );
+    assert.ok(installIndex >= 0, `${name}: install must be frozen`);
+    assert.ok(gateIndex > installIndex, `${name}: the 0.x gates run visibly`);
+    assert.ok(
+      actionIndex > gateIndex,
+      `${name}: the action runs after the gates`,
+    );
+    assert.ok(
+      steps.some(
+        (step) =>
+          step.uses === "actions/setup-node@v6" &&
+          record(step.with)["node-version-file"] === ".nvmrc",
+      ),
+      `${name}: Node comes from .nvmrc`,
+    );
+    // Credentials are handed to the action through its token input, not left in .git.
+    assert.ok(
+      steps.some(
+        (step) =>
+          typeof step.uses === "string" &&
+          step.uses.startsWith("actions/checkout@") &&
+          record(step.with)["persist-credentials"] === false,
+      ),
+      `${name}: checkout drops persisted credentials`,
+    );
+  }
+  // The changeset introduction commits are read while versioning, so history is complete there.
+  assert.ok(
+    stepsOf(version).some(
+      (step) =>
+        typeof step.uses === "string" &&
+        step.uses.startsWith("actions/checkout@") &&
+        record(step.with)["fetch-depth"] === 0,
     ),
   );
-  assert.deepEqual(record(steps[actionIndex]?.with), {
-    version: "pnpm version-packages",
-    publish: "pnpm release",
-    title: "Version Packages",
-    commit: "Version Packages",
-  });
 });
 
 await test("versioning and publication run the 0.x gates around Changesets and publish through changeset publish", async () => {
@@ -117,14 +228,52 @@ await test("the release workflow check rejects tokens, other triggers, a missing
   const good = await readFile(".github/workflows/release.yml", "utf8");
   const mutations: readonly (readonly [string, string, RegExp])[] = [
     ["environment: npm", "environment: wrong", /environment/i],
-    ["id-token: write", "id-token: read", /id-token/],
-    ["pull-requests: write", "pull-requests: read", /pull-requests/],
+    [
+      "      id-token: write",
+      "      id-token: read",
+      /publish job requires id-token: write/i,
+    ],
+    [
+      "      pull-requests: write",
+      "      pull-requests: read",
+      /version job requires pull-requests: write/i,
+    ],
     ["branches: [main]", "branches: [main, dev]", /push to main/i],
     ["push:", "workflow_dispatch:", /push to main/i],
     [
-      "title: Version Packages",
-      "title: Release\n          env_marker: NPM_TOKEN",
+      "pr-title: Version Packages",
+      "pr-title: Release\n          env_marker: NPM_TOKEN",
       /token/i,
+    ],
+    // OIDC must stay confined to the publish job.
+    [
+      "      pull-requests: write",
+      "      pull-requests: write\n      id-token: write",
+      /version job permissions/i,
+    ],
+    [
+      "permissions: {}",
+      "permissions:\n  id-token: write",
+      /no permissions by default/i,
+    ],
+    // Tags and GitHub Releases are part of publishing.
+    [
+      "create-github-releases: true",
+      "create-github-releases: false",
+      /GitHub Releases/i,
+    ],
+    ["push-git-tags: true", "push-git-tags: false", /git tags/i],
+    // A moving ref instead of the reviewed commit.
+    [
+      "changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51",
+      "changesets/action/publish@v2",
+      /full commit SHA/i,
+    ],
+    // The retired single-action shape must not return.
+    [
+      "      - uses: changesets/action/select-mode@",
+      "      - uses: changesets/action@v1\n      - uses: changesets/action/select-mode@",
+      /changesets\/action@/,
     ],
   ];
   for (const [from, to, expected] of mutations) {

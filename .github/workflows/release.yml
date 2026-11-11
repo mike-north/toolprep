@@ -1,42 +1,103 @@
 # Releases flow through Changesets: pending changesets on main produce a "Version Packages" pull
-# request, and merging it publishes the unpublished public packages to npm. npm trusted publishing
-# is registered against exactly this repository (mike-north/toolprep), this file name (release.yml)
-# and the GitHub environment `npm`; renaming the file or the environment, or removing the
-# `environment:` key from the job, breaks publication. Authentication is OIDC alone (pnpm performs
-# the token exchange during `pnpm publish`, which `changeset publish` runs), so no npm token is
-# configured. While no package is public, the workflow opens no pull request and publishes nothing.
+# request, and merging it publishes the unpublished public packages to npm, pushes one git tag per
+# published package and creates a GitHub Release for each. npm trusted publishing is registered
+# against exactly this repository (mike-north/toolprep), this file name (release.yml) and the
+# GitHub environment `npm`; renaming the file or the environment, or removing the `environment:`
+# key from the publishing job, breaks publication. Authentication is OIDC alone (pnpm performs the
+# token exchange during `pnpm publish`, which `changeset publish` runs), so no npm token is
+# configured. While no package is public, no mode is selected: no pull request is opened and
+# nothing is published.
+#
+# The three jobs use the sub-actions of changesets/action at one pinned commit (v2.1.2). The action
+# learns what was published from the NDJSON file named by CHANGESETS_OUTPUT, which Changesets CLI 3
+# writes during `changeset publish` and `pnpm release` passes through, so tags and releases do not
+# depend on parsing the publish log.
 name: Release
 on:
   push:
     branches: [main]
-permissions:
-  contents: read
 concurrency:
   group: npm-release
   cancel-in-progress: false
+# No authority by default; each job grants itself only what it needs.
+permissions: {}
 jobs:
-  release:
+  # Decides, without write access or OIDC, whether this commit needs a version pull request, a
+  # publication, or nothing.
+  select-mode:
     if: github.repository == 'mike-north/toolprep'
     runs-on: ubuntu-latest
-    environment: npm
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write
+      contents: read
+    outputs:
+      mode: ${{ steps.select-mode.outputs.mode }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - uses: changesets/action@v1
+      - run: pnpm check:release
+      - uses: changesets/action/select-mode@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        id: select-mode
+  # Opens or updates the "Version Packages" pull request. Never receives the OIDC token.
+  version:
+    needs: select-mode
+    if: github.repository == 'mike-north/toolprep' && needs.select-mode.outputs.mode == 'version'
+    runs-on: ubuntu-latest
+    permissions:
+      # The version commit is written through the API and the pull request is opened or updated.
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
         with:
-          version: pnpm version-packages
-          publish: pnpm release
-          title: Version Packages
-          commit: Version Packages
-        env:
+          persist-credentials: false
+          # Changesets finds the commits that introduced each changeset, so history must be complete.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:release
+      - uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
           # The changelog generator reads pull request metadata with this token.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: pnpm version-packages
+          commit-message: Version Packages
+          pr-title: Version Packages
+  # Publishes to npm, then pushes tags and creates GitHub Releases. The only job with OIDC.
+  publish:
+    needs: select-mode
+    if: github.repository == 'mike-north/toolprep' && needs.select-mode.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      # Tag refs and GitHub Releases are created through the API.
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:release
+      - uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Builds, checks, tests and re-runs the 0.x gates before `changeset publish`.
+          script: pnpm release
+          create-github-releases: true
+          push-git-tags: true
