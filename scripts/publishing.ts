@@ -29,11 +29,49 @@ export function record(value: unknown): Record<string, unknown> {
   return value;
 }
 
+/** The sub-actions of changesets/action that the release workflow composes, in job order. */
+const releaseSteps = [
+  { job: "select-mode", action: "select-mode" },
+  { job: "version", action: "version" },
+  { job: "publish", action: "publish" },
+] as const;
+
+/** A pin is a full commit SHA; a tag or branch can move after review. */
+const commitPin = /^[0-9a-f]{40}$/;
+
+/** Steps of one workflow job, validated as objects. */
+function stepsOf(job: Record<string, unknown>): Record<string, unknown>[] {
+  if (!Array.isArray(job.steps)) {
+    throw new Error("Release job must have steps");
+  }
+  return job.steps.map((step: unknown) => record(step));
+}
+
+/** Compare a job's permissions to exactly the grants it needs; extra grants are drift. */
+function requirePermissions(
+  job: Record<string, unknown>,
+  name: string,
+  grants: Readonly<Record<string, string>>,
+): void {
+  const actual = record(job.permissions);
+  for (const [scope, level] of Object.entries(grants)) {
+    if (actual[scope] !== level) {
+      throw new Error(`The ${name} job requires ${scope}: ${level}`);
+    }
+  }
+  if (JSON.stringify(actual) !== JSON.stringify(grants)) {
+    throw new Error(
+      `The ${name} job permissions must be exactly ${JSON.stringify(grants)}`,
+    );
+  }
+}
+
 /**
  * Validate the exact trust boundary before owner setup can mutate any service:
- * the workflow npm trusts runs only for pushes to main, in environment npm,
- * authenticates through OIDC alone, and hands versioning and publication to the
- * Changesets action.
+ * the workflow npm trusts runs only for pushes to main, grants no authority by
+ * default, gives only the publish job environment npm and the OIDC token, and
+ * hands selection, versioning and publication (with git tags and GitHub
+ * Releases) to the Changesets action's sub-actions at one pinned commit.
  */
 export async function checkWorkflow(root: string): Promise<void> {
   const text = await readFile(
@@ -50,27 +88,80 @@ export async function checkWorkflow(root: string): Promise<void> {
   if (JSON.stringify(triggers) !== '{"push":{"branches":["main"]}}') {
     throw new Error("Release workflow must run only on push to main");
   }
-  const jobs = record(workflow.jobs);
-  if (Object.keys(jobs).length !== 1 || !("release" in jobs)) {
-    throw new Error("Release workflow must contain only the release job");
+  if (JSON.stringify(workflow.permissions) !== "{}") {
+    throw new Error(
+      "Release workflow must grant no permissions by default (permissions: {})",
+    );
   }
-  const job = record(jobs.release);
-  if (job.environment !== publisher.environment) {
+  const jobs = record(workflow.jobs);
+  if (
+    JSON.stringify(Object.keys(jobs)) !==
+    JSON.stringify(releaseSteps.map((step) => step.job))
+  ) {
+    throw new Error(
+      "Release workflow must contain only the select-mode, version and publish jobs",
+    );
+  }
+
+  const selectMode = record(jobs["select-mode"]);
+  const version = record(jobs.version);
+  const publish = record(jobs.publish);
+  if (
+    selectMode.environment !== undefined ||
+    version.environment !== undefined
+  ) {
+    throw new Error("Only the publish job may use an environment");
+  }
+  if (publish.environment !== publisher.environment) {
     throw new Error(`Publishing environment must be ${publisher.environment}`);
   }
-  const permissions = record(job.permissions);
-  for (const scope of ["contents", "pull-requests", "id-token"]) {
-    if (permissions[scope] !== "write") {
-      throw new Error(`Release job requires ${scope}: write`);
+  requirePermissions(selectMode, "select-mode", { contents: "read" });
+  requirePermissions(version, "version", {
+    contents: "write",
+    "pull-requests": "write",
+  });
+  requirePermissions(publish, "publish", {
+    contents: "write",
+    "id-token": "write",
+  });
+
+  let pinned: string | undefined;
+  for (const { job, action } of releaseSteps) {
+    const matches = stepsOf(record(jobs[job])).filter(
+      (step) =>
+        typeof step.uses === "string" &&
+        step.uses.startsWith("changesets/action"),
+    );
+    const step = matches[0];
+    const [name = "", ref = ""] =
+      typeof step?.uses === "string" ? step.uses.split("@") : [];
+    if (matches.length !== 1 || name !== `changesets/action/${action}`) {
+      throw new Error(
+        `The ${job} job must run changesets/action/${action} (not changesets/action@...)`,
+      );
     }
+    if (!commitPin.test(ref)) {
+      throw new Error(`changesets/action/${action} must use a full commit SHA`);
+    }
+    if (pinned !== undefined && pinned !== ref) {
+      throw new Error(
+        "The changesets/action sub-actions must share one commit",
+      );
+    }
+    pinned = ref;
   }
-  if (
-    !Array.isArray(job.steps) ||
-    !job.steps.some(
-      (step: unknown) => record(step).uses === "changesets/action@v1",
-    )
-  ) {
-    throw new Error("Release job must run changesets/action@v1");
+
+  const publishStep = stepsOf(publish).find(
+    (step) =>
+      typeof step.uses === "string" &&
+      step.uses.startsWith("changesets/action/publish@"),
+  );
+  const inputs = record(publishStep?.with);
+  if (inputs["create-github-releases"] !== true) {
+    throw new Error("Publishing must create GitHub Releases");
+  }
+  if (inputs["push-git-tags"] !== true) {
+    throw new Error("Publishing must push git tags");
   }
 }
 
