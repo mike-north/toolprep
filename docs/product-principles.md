@@ -2,7 +2,7 @@
 
 Toolprep prepares the evidence a human needs to judge an executable a host will run, whoever wrote it; agent-authored tools are one subject among many. An author gets fast local feedback; a reviewer gets risk signals through SARIF; a consumer gets a readiness record describing capabilities, achieved coverage, needed exceptions, and host grants required for unattended use. Toolprep decides nothing. It computes no verdict, threshold, gate, or approved state.
 
-This is a documentation draft for maintainer review. The founding decisions below describe intended contracts, not demonstrated implementation. The [integration guide](integration-guide.md) develops the end-to-end journeys that imply delivery scope. The policy surface remains a draft pending the arc-flow prior-art report and subsequent decisions. Neither document authorizes engine work.
+This is a documentation draft for maintainer review. The founding decisions below describe intended contracts, not demonstrated implementation. The [integration guide](integration-guide.md) develops the end-to-end journeys that imply delivery scope. The policy surface remains a draft pending a prior-art review of comparable policy systems and subsequent decisions. Neither document authorizes engine work.
 
 ## What we solve for
 
@@ -30,7 +30,7 @@ Such answers retain model-backed provenance and uncertainty. They never alone pa
 
 ## Policy surface — draft on hold
 
-**Do not finalize this section until the arc-flow prior-art report is delivered through the lead and its bounded, tractable ideas are reviewed.** The founding direction establishes one policy and five draft families; it does not settle syntax, matching, precedence, defaults, or serialization. The hold does not prevent drafting the other journeys.
+**Do not finalize this section until a prior-art review of comparable policy systems is complete and its bounded, tractable ideas are reviewed.** The founding direction establishes one policy and five draft families; it does not settle syntax, matching, precedence, defaults, or serialization. The hold does not prevent drafting the other journeys.
 
 | Draft family | Reach the operator wants to describe |
 | --- | --- |
