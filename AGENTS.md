@@ -44,9 +44,9 @@ implementing or reviewing a change. Product intent lives in
 
 ## Current product scope
 
-- Engine implementation and the policy surface are not started. The product principles and
-  integration guide are drafts, and the policy surface additionally awaits prior-art research and a
-  decision. Infrastructure work must not resolve these product decisions.
+- Engine implementation does not start until the product principles and integration guide are
+  accepted and an engine design is agreed. The policy surface stays a draft until prior-art research
+  and a decision settle it. Infrastructure work must not resolve these product decisions.
 - The first usable version covers shell and TypeScript, with the five policy families only. It has
   no Python support, no policy layering, and no third-party runtime dependencies in assessed
   artifacts. That restriction does not apply to toolprep's own dependencies.
