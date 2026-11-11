@@ -196,10 +196,13 @@ try {
     if (!isRecord(manifest)) {
       throw new Error("Invalid API package manifest");
     }
-    const declaresTypes = ["types", "typings", "exports", "typesVersions"].some(
-      (field) => field in manifest,
-    );
-    if (!declaresTypes) {
+    const hasDeclarationField = [
+      "types",
+      "typings",
+      "exports",
+      "typesVersions",
+    ].some((field) => field in manifest);
+    if (!hasDeclarationField) {
       const runtime = ["main", "module", "browser"].filter(
         (field) => field in manifest,
       );

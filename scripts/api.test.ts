@@ -380,7 +380,11 @@ for (const field of ["main", "module", "browser"]) {
           const result = api(root, mode);
           const output = result.stdout + result.stderr;
           assert.notEqual(result.status, 0, `${mode}: ${output}`);
-          assert.match(output, /example/, "the error names the package");
+          assert.match(
+            output,
+            new RegExp(`example: ${field} declares`),
+            "the error names the package and the offending field",
+          );
           assert.match(
             output,
             /declaration entrypoint/i,
@@ -394,6 +398,20 @@ for (const field of ["main", "module", "browser"]) {
     );
   });
 }
+
+await test("API rejects a package that has both bin and an untyped main", async () => {
+  await entrypointFixture(
+    { bin: { example: "./dist/cli.js" }, main: "./dist/index.js" },
+    (root) => {
+      const result = api(root, "check");
+      const output = result.stdout + result.stderr;
+      assert.notEqual(result.status, 0, output);
+      assert.match(output, /example: main declares/);
+      assert.match(output, /declaration entrypoint/i);
+      return Promise.resolve();
+    },
+  );
+});
 
 await test("API skips a bin-only package, which exposes no programmatic surface", async () => {
   await entrypointFixture({ bin: { example: "./dist/cli.js" } }, (root) => {
