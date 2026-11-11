@@ -2,7 +2,7 @@
 
 Toolprep helps you understand the reach of an executable a host will run, whoever wrote it, before deciding how to use it. The author receives local feedback, the reviewer receives SARIF risk signals, and the consumer receives readiness evidence. You judge the findings and choose any host permissions. Toolprep computes no verdict, threshold, gate, or approved state.
 
-This guide is a draft of the intended end-to-end experience, grounded in Mike's November 6, 2026 founding direction and the [product principles](product-principles.md). It describes desired contracts, not an available implementation. Installation, configuration syntax, CLI commands, APIs, and storage formats are not established. Examples below are illustrative review content, not executable syntax or observed output. Items marked [open: D…] or [unverified: V…] are collected in [Not yet settled](#not-yet-settled) with the decision or evidence needed to close them.
+This guide is a draft of the intended end-to-end experience, grounded in the founding decisions in the [product principles](product-principles.md). It describes desired contracts, not an available implementation. Installation, configuration syntax, CLI commands, APIs, and storage formats are not established. Examples below are illustrative review content, not executable syntax or observed output. Items marked [open: D…] or [unverified: V…] are collected in [Not yet settled](#not-yet-settled) with the decision or evidence needed to close them.
 
 ## Decide whether it fits
 
