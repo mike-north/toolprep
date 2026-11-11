@@ -46,7 +46,7 @@ try {
   }
   const account = record(JSON.parse(command("gh", ["api", "user"])));
   if (account.login !== publisher.owner) {
-    throw new Error("gh must use Mike's owner account");
+    throw new Error("gh must be signed in to the repository owner's account");
   }
   const repo = record(
     JSON.parse(command("gh", ["repo", "view", "--json", "nameWithOwner"])),
