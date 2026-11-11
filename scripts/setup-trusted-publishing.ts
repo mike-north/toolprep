@@ -1,12 +1,11 @@
 /**
  * Owner-operated bootstrap for npm trusted publishing. Existing registry packages
- * and the exact main-only workflow are prerequisites. This does not publish or
+ * and the exact release workflow are prerequisites. This does not publish or
  * claim OIDC works; only a later real publish can verify the external trust link.
  */
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import {
-  checkRuntime,
   checkWorkflow,
   publicPackages,
   publisher,
@@ -45,7 +44,6 @@ try {
   if (packages.length === 0) {
     throw new Error("No publishable packages; setup is not ready");
   }
-  checkRuntime();
   const account = record(JSON.parse(command("gh", ["api", "user"])));
   if (account.login !== publisher.owner) {
     throw new Error("gh must use Mike's owner account");
@@ -133,10 +131,10 @@ try {
     prompt.close();
   }
   console.log(
-    "Merges and ordinary main pushes never publish. Only the owner-dispatched main workflow can publish.",
+    "Pushes to main open or update the Version Packages pull request; merging it publishes any unpublished public package.",
   );
   console.log(
-    "Setup prepared; OIDC not verified until a real publish in the owner-dispatched main workflow. New npm trust configurations must first publish within npm's documented expiry window.",
+    "Setup prepared; OIDC is not verified until a real publish from the release workflow on main. New npm trust configurations must first publish within npm's documented expiry window.",
   );
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

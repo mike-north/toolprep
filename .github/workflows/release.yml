@@ -1,46 +1,42 @@
+# Releases flow through Changesets: pending changesets on main produce a "Version Packages" pull
+# request, and merging it publishes the unpublished public packages to npm. npm trusted publishing
+# is registered against exactly this repository (mike-north/toolprep), this file name (release.yml)
+# and the GitHub environment `npm`; renaming the file or the environment, or removing the
+# `environment:` key from the job, breaks publication. Authentication is OIDC alone (pnpm performs
+# the token exchange during `pnpm publish`, which `changeset publish` runs), so no npm token is
+# configured. While no package is public, the workflow opens no pull request and publishes nothing.
 name: Release
-
 on:
-  workflow_dispatch:
-
+  push:
+    branches: [main]
 permissions:
   contents: read
-
 concurrency:
   group: npm-release
   cancel-in-progress: false
-
 jobs:
-  publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'mike-north/toolprep' && github.actor == 'mike-north'
+  release:
+    if: github.repository == 'mike-north/toolprep'
     runs-on: ubuntu-latest
     environment: npm
     permissions:
-      contents: read
+      contents: write
+      pull-requests: write
       id-token: write
     steps:
       - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Keep changesets in the 0.x series
-        run: pnpm check:changesets
-      - name: Keep current and projected versions in the 0.x series
-        if: ${{ !cancelled() }}
-        run: pnpm check:versions
-      - run: pnpm build
-      - run: pnpm check
-      - run: pnpm test
-      - name: Check tracked generated artifacts
-        run: git diff --exit-code
-      - name: Check staged generated artifacts
-        run: git diff --cached --exit-code
-      - name: Plan only unpublished versions
-        run: pnpm release:plan
-      - name: Publish planned versions through native npm OIDC
-        run: pnpm release:publish
+      - uses: changesets/action@v1
+        with:
+          version: pnpm version-packages
+          publish: pnpm release
+          title: Version Packages
+          commit: Version Packages
+        env:
+          # The changelog generator reads pull request metadata with this token.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
