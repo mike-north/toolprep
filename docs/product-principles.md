@@ -1,6 +1,6 @@
 # Product principles
 
-Toolprep prepares the evidence a human needs to judge an agent-authored executable. An author gets fast local feedback; a reviewer gets risk signals through SARIF; a consumer gets a readiness record describing capabilities, achieved coverage, needed exceptions, and host grants required for unattended use. Toolprep decides nothing. It computes no verdict, threshold, gate, or approved state.
+Toolprep prepares the evidence a human needs to judge an executable a host will run, whoever wrote it; agent-authored tools are one subject among many. An author gets fast local feedback; a reviewer gets risk signals through SARIF; a consumer gets a readiness record describing capabilities, achieved coverage, needed exceptions, and host grants required for unattended use. Toolprep decides nothing. It computes no verdict, threshold, gate, or approved state.
 
 This is a documentation draft for Mike's review. The founding decisions below come from Mike's November 6, 2026 direction; they describe intended contracts, not demonstrated implementation. The [integration guide](integration-guide.md) develops the end-to-end journeys that imply delivery scope. The policy surface remains a draft pending the arc-flow prior-art report and subsequent decisions. Neither document authorizes engine work.
 
