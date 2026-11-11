@@ -1,6 +1,12 @@
 /**
- * Infrastructure for future public programmatic surfaces. Reports are reviewed
+ * Infrastructure for public programmatic surfaces. Reports are reviewed
  * inputs; Markdown is reproducible output. Neither requires a placeholder API.
+ *
+ * A workspace package is a programmatic surface when its manifest declares a
+ * types route or a runtime entrypoint (main, module, browser, exports). Every
+ * surface must resolve to an explicit declaration file; a runtime entrypoint
+ * without one fails the run instead of going unreported. Packages that expose
+ * only executables (bin) have no surface and are skipped.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -180,20 +186,31 @@ try {
     ...(workspace.rootPackage ? [workspace.rootPackage] : []),
     ...workspace.packages,
   ]) {
-    // A declaration entry or exports map declares a programmatic contract even
-    // for private packages. CLI-only packages need no invented exported symbol.
+    // A declaration entry, exports map or runtime entrypoint declares a
+    // programmatic contract even for private packages. CLI-only packages need
+    // no invented exported symbol, but a runtime entrypoint with no declaration
+    // route is an unreported surface and must fail rather than be skipped.
     const manifest: unknown = JSON.parse(
       await readFile(join(pkg.dir, "package.json"), "utf8"),
     );
     if (!isRecord(manifest)) {
       throw new Error("Invalid API package manifest");
     }
-    if (
-      !("types" in manifest) &&
-      !("typings" in manifest) &&
-      !("exports" in manifest) &&
-      !("typesVersions" in manifest)
-    ) {
+    const hasDeclarationField = [
+      "types",
+      "typings",
+      "exports",
+      "typesVersions",
+    ].some((field) => field in manifest);
+    if (!hasDeclarationField) {
+      const runtime = ["main", "module", "browser"].filter(
+        (field) => field in manifest,
+      );
+      if (runtime.length > 0) {
+        throw new Error(
+          `${pkg.packageJson.name}: ${runtime.join(", ")} declares a runtime entrypoint but the package needs a declaration entrypoint (types, typings or exports with types)`,
+        );
+      }
       continue;
     }
     const entrypoint = await declaredEntrypoint(manifest, pkg.dir);

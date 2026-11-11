@@ -366,6 +366,83 @@ await test("API rejects unsupported typesVersions instead of inferring an entryp
 });
 
 /**
+ * A runtime entrypoint (main, module, browser) is a programmatic surface. Without a
+ * declaration route it cannot be reported, so the check fails and names the package
+ * rather than skipping it. Runtime-only `exports` is covered by the invalid
+ * declaration routes above ("runtime-only exports").
+ */
+for (const field of ["main", "module", "browser"]) {
+  await test(`API rejects a ${field}-only package that has no declaration entrypoint`, async () => {
+    await entrypointFixture(
+      { [field]: "./dist/index.js" },
+      async (root, pkg) => {
+        for (const mode of ["check", "update"]) {
+          const result = api(root, mode);
+          const output = result.stdout + result.stderr;
+          assert.notEqual(result.status, 0, `${mode}: ${output}`);
+          assert.match(
+            output,
+            new RegExp(`example: ${field} declares`),
+            "the error names the package and the offending field",
+          );
+          assert.match(
+            output,
+            /declaration entrypoint/i,
+            "the error says a declaration entrypoint is needed",
+          );
+        }
+        await assert.rejects(readFile(join(pkg, "api-report/example.api.md")), {
+          code: "ENOENT",
+        });
+      },
+    );
+  });
+}
+
+await test("API rejects a package that has both bin and an untyped main", async () => {
+  await entrypointFixture(
+    { bin: { example: "./dist/cli.js" }, main: "./dist/index.js" },
+    (root) => {
+      const result = api(root, "check");
+      const output = result.stdout + result.stderr;
+      assert.notEqual(result.status, 0, output);
+      assert.match(output, /example: main declares/);
+      assert.match(output, /declaration entrypoint/i);
+      return Promise.resolve();
+    },
+  );
+});
+
+await test("API skips a bin-only package, which exposes no programmatic surface", async () => {
+  await entrypointFixture({ bin: { example: "./dist/cli.js" } }, (root) => {
+    const result = api(root, "check");
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /no public programmatic surfaces/i);
+    return Promise.resolve();
+  });
+});
+
+await test("API still checks a package that pairs main with a types entrypoint", async () => {
+  await entrypointFixture(
+    { main: "./dist/public.js", types: "./dist/public.d.ts" },
+    async (root, pkg) => {
+      await writeFile(
+        join(pkg, "api-extractor.json"),
+        JSON.stringify({
+          extends: "../../api-extractor-base.json",
+          mainEntryPointFilePath: "<projectFolder>/dist/public.d.ts",
+        }),
+      );
+      const update = api(root, "update");
+      assert.equal(update.status, 0, update.stdout + update.stderr);
+      const check = api(root, "check");
+      assert.equal(check.status, 0, check.stdout + check.stderr);
+      assert.match(check.stdout, /Checked 1 API surfaces/);
+    },
+  );
+});
+
+/**
  * A package added under packages/ must be discovered and held to the report contract by the
  * root check alone: nothing outside the new package directory may need to change, and a
  * public package without configuration or a committed report must fail rather than be skipped.

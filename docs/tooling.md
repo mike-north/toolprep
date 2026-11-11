@@ -14,6 +14,8 @@ For a programmatic surface, declare the types/exports in package.json and add ap
 
 The bounded scaffold accepts package-local .d.ts paths in types/typings and explicit declaration exports, including root types conditions and conditional routes that all resolve to the same file. Each types condition must precede other conditions. It rejects conflicting aliases/conditions, missing files, runtime-only exports (even with legacy types), fallback arrays, versioned types routing, and unconfigured extra subpaths rather than infer TypeScript resolution from runtime files.
 
+A package with a `main`, `module` or `browser` entrypoint but no declaration route fails the API check instead of being skipped. Packages that expose only `bin` executables have no programmatic surface and are skipped.
+
 For multiple declaration entrypoints, extend the infrastructure and tests to enumerate each before introducing that surface; a single index report must never be presented as coverage of unrelated subpaths.
 
 ## Release workflow and owner setup
