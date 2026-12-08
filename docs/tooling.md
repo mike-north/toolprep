@@ -14,6 +14,18 @@ For a programmatic surface, declare the types/exports in package.json and add ap
 
 The bounded scaffold accepts package-local .d.ts paths in types/typings and explicit declaration exports, including root types conditions and conditional routes that all resolve to the same file. Each types condition must precede other conditions. It rejects conflicting aliases/conditions, missing files, runtime-only exports (even with legacy types), fallback arrays, versioned types routing, and unconfigured extra subpaths rather than infer TypeScript resolution from runtime files.
 
+### Strict API contract
+
+The shared base treats every API Extractor, TSDoc and compiler message as an error, in local builds as well as in CI, and keeps them out of the report file so a problem can never be accepted by committing a report. In particular:
+
+- Every exported symbol needs exactly one release tag: `@public`, `@beta`, `@alpha` or `@internal` (`ae-missing-release-tag`, `ae-extra-release-tag`).
+- An `@internal` export's name starts with `_` (`ae-internal-missing-underscore`).
+- Release stages do not mix: a declaration cannot reference a less mature one (`ae-incompatible-release-tags`), and merged declarations of one symbol share a single tag (`ae-different-release-tags`, `ae-internal-mixed-release-tag`).
+- Every type a public signature refers to is exported from the entrypoint (`ae-forgotten-export`, with `includeForgottenExports` off).
+- Every exported item is documented and every `{@link}` resolves (`ae-undocumented`, `ae-unresolved-link`).
+
+`@api-extractor-tools/eslint-plugin` gives the same feedback while editing. Every rule is an error for files under `packages/*/src`, and the rules that mirror API Extractor messages read their configuration from the package's api-extractor.json. API Extractor remains the authority: the plugin sees one file at a time, so a reference to a less mature type exported from another module, or a missing `@packageDocumentation` on a source entrypoint that package.json names only through dist/, is caught by `pnpm check:api-report` rather than by lint. The plugin is loaded with `createRequire` in eslint.config.ts because its published declarations import a path that @typescript-eslint/utils does not export; knip cannot see that call, so knip.json lists the plugin under `ignoreDependencies`.
+
 A package with a `main`, `module` or `browser` entrypoint but no declaration route fails the API check instead of being skipped. Packages that expose only `bin` executables have no programmatic surface and are skipped.
 
 For multiple declaration entrypoints, extend the infrastructure and tests to enumerate each before introducing that surface; a single index report must never be presented as coverage of unrelated subpaths.
