@@ -519,10 +519,9 @@ await test("package sources fail lint for API contract violations as they are wr
         "export function greet(): string { return 'hi'; }",
         "/** Read a value. @public */",
         "export function read(): Hidden { return { value: '' }; }",
-        // The plugin reads release tags of same-file declarations it can see;
-        // API Extractor's report covers exported references across modules.
+        // An exported, less mature type, as API Extractor's report sees it.
         "/** An unfinished shape. @beta */",
-        "interface Draft { name: string }",
+        "export interface Draft { name: string }",
         "/** Produce one. @public */",
         "export function make(): Draft { return { name: '' }; }",
         "/** Pick one. @public @beta */",
@@ -541,6 +540,8 @@ await test("package sources fail lint for API contract violations as they are wr
       "forgotten-export",
       "incompatible-release-tags",
       "extra-release-tag",
+      // The entrypoint maps from dist/index.d.ts back to src/index.ts.
+      "package-documentation",
     ]) {
       assert.ok(
         result.messages.some(
