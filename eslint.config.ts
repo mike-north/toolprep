@@ -3,34 +3,7 @@ import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import eslintComments from "@eslint-community/eslint-plugin-eslint-comments";
 import eslintConfigPrettier from "eslint-config-prettier";
-import { createRequire } from "node:module";
-import type { ESLint } from "eslint";
-
-/**
- * The API Extractor lint plugin, loaded as a runtime value. Its published
- * declarations import a path of @typescript-eslint/utils that the package's
- * exports map does not expose, so a static import fails strict type checking.
- * Requiring it as unknown and checking the plugin shape keeps the config
- * typed without skipping library checks.
- */
-function loadApiExtractorPlugin(): ESLint.Plugin {
-  const plugin: unknown = createRequire(import.meta.url)(
-    "@api-extractor-tools/eslint-plugin",
-  );
-  if (
-    typeof plugin !== "object" ||
-    plugin === null ||
-    !("rules" in plugin) ||
-    typeof plugin.rules !== "object" ||
-    plugin.rules === null
-  ) {
-    throw new Error("@api-extractor-tools/eslint-plugin did not load a plugin");
-  }
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- The shape check above establishes a rules object; ESLint validates each rule when it loads the config.
-  return plugin as ESLint.Plugin;
-}
-
-const apiExtractor = loadApiExtractorPlugin();
+import apiExtractor from "@api-extractor-tools/eslint-plugin";
 
 export default defineConfig(
   {
