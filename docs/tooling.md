@@ -14,6 +14,20 @@ For a programmatic surface, declare the types/exports in package.json and add ap
 
 The bounded scaffold accepts package-local .d.ts paths in types/typings and explicit declaration exports, including root types conditions and conditional routes that all resolve to the same file. Each types condition must precede other conditions. It rejects conflicting aliases/conditions, missing files, runtime-only exports (even with legacy types), fallback arrays, versioned types routing, and unconfigured extra subpaths rather than infer TypeScript resolution from runtime files.
 
+### Strict API contract
+
+The shared base treats every API Extractor, TSDoc and compiler message as an error, in local builds as well as in CI, and keeps them out of the report file so a problem can never be accepted by committing a report. In particular:
+
+- Every exported symbol needs exactly one release tag: `@public`, `@beta`, `@alpha` or `@internal` (`ae-missing-release-tag`, `ae-extra-release-tag`).
+- An `@internal` export's name starts with `_` (`ae-internal-missing-underscore`).
+- Release stages do not mix: a declaration cannot reference a less mature one (`ae-incompatible-release-tags`), and merged declarations of one symbol share a single tag (`ae-different-release-tags`, `ae-internal-mixed-release-tag`). API Extractor allows overloads of one function or method to differ in stage, so `scripts/api.ts` also reads the declaration entrypoint with the TypeScript checker and fails when they do. A member may still be less mature than its class (a `@beta` method on a `@public` class), as API Extractor intends.
+- Every type a public signature refers to is exported from the entrypoint (`ae-forgotten-export`, with `includeForgottenExports` off).
+- Every exported item is documented and every `{@link}` and `{@inheritDoc}` resolves (`ae-undocumented`, `ae-unresolved-link`, `ae-unresolved-inheritdoc-reference`, `ae-unresolved-inheritdoc-base`).
+
+A package's api-extractor.json may extend the base but not weaken it: `scripts/api.ts` rejects a prepared config in which any message is below error, any message is added to the report, forgotten exports are included, or the report omits the `complete` variant (so alpha, beta and internal changes always show as drift). An `export =` entrypoint is rejected too, because API Extractor reports no surface for it. API Extractor's built-in defaults merge underneath the base, so every message they configure is listed in the base explicitly.
+
+`@api-extractor-tools/eslint-plugin` gives early feedback while editing, with every rule an error for files under `packages/*/src`. API Extractor remains the authority: the plugin sees one file at a time, so a reference to a less mature type exported from another module is caught by `pnpm check:api-report` rather than by lint. The plugin's `package-documentation` rule cannot match a `src/` file to an entrypoint that package.json names under `dist/`, and API Extractor has no message for a missing `@packageDocumentation`, so that tag is a review convention, not a check. The plugin is loaded with `createRequire` in eslint.config.ts because its published declarations import a path that @typescript-eslint/utils does not export; knip cannot see that call, so knip.json lists the plugin under `ignoreDependencies`.
+
 A package with a `main`, `module` or `browser` entrypoint but no declaration route fails the API check instead of being skipped. Packages that expose only `bin` executables have no programmatic surface and are skipped.
 
 For multiple declaration entrypoints, extend the infrastructure and tests to enumerate each before introducing that surface; a single index report must never be presented as coverage of unrelated subpaths.

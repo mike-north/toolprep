@@ -372,3 +372,179 @@ await test("engines.node requires Node 24 or later with no upper bound, and .nvm
     ".nvmrc major must satisfy the engines floor",
   );
 });
+
+/**
+ * Each case is one declaration file that breaks one API contract rule. The shared base must
+ * report the named message at error level, so the check fails even in a local build, and the
+ * report never absorbs the problem as an annotated line.
+ */
+const apiContractViolations: readonly {
+  readonly messageId: string;
+  readonly declaration: string;
+}[] = [
+  {
+    messageId: "ae-missing-release-tag",
+    declaration:
+      "/** Greet someone. */\nexport declare function greet(): string;\n",
+  },
+  {
+    messageId: "ae-forgotten-export",
+    declaration:
+      "interface Hidden { value: string }\n/** Read a value. @public */\nexport declare function read(): Hidden;\nexport {};\n",
+  },
+  {
+    messageId: "ae-internal-missing-underscore",
+    declaration:
+      "/** A shared helper. @internal */\nexport declare function helper(): void;\n",
+  },
+  {
+    messageId: "ae-incompatible-release-tags",
+    declaration:
+      "/** An unfinished shape. @beta */\nexport interface Draft { /** Its name. */ name: string }\n/** Produce one. @public */\nexport declare function make(): Draft;\n",
+  },
+  {
+    messageId: "ae-different-release-tags",
+    declaration:
+      "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse options. @beta */\nexport declare namespace parse {\n  /** The default encoding. */\n  const encoding: string;\n}\n",
+  },
+  {
+    messageId: "ae-internal-mixed-release-tag",
+    declaration:
+      "/** Parse text. @public */\nexport declare function _parse(text: string): string;\n/** Parse bytes. @internal */\nexport declare function _parse(bytes: Uint8Array): string;\n",
+  },
+  {
+    messageId: "ae-extra-release-tag",
+    declaration:
+      "/** Pick one. @public @beta */\nexport declare function pick(): string;\n",
+  },
+  {
+    messageId: "ae-unresolved-link",
+    declaration:
+      "/** Like {@link Missing}. @public */\nexport declare function like(): string;\n",
+  },
+  {
+    messageId: "ae-unresolved-inheritdoc-reference",
+    declaration:
+      "/** {@inheritDoc Missing} @public */\nexport declare function inherit(): string;\n",
+  },
+  {
+    messageId: "ae-undocumented",
+    declaration:
+      "/** A greeting. @public */\nexport interface Greeting { text: string }\n",
+  },
+];
+
+for (const { messageId, declaration } of apiContractViolations) {
+  await test(`the extractor base fails ${messageId} as an error, even locally`, async () => {
+    await fixture(async (root) => {
+      await mkdir(join(root, "dist"));
+      await mkdir(join(root, "api-report"));
+      await writeFile(
+        join(root, "package.json"),
+        JSON.stringify({ name: "example", version: "0.1.0" }),
+      );
+      await writeFile(
+        join(root, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: { strict: true, noImplicitAny: true },
+          include: ["dist/*.d.ts"],
+        }),
+      );
+      const configPath = join(root, "api-extractor.json");
+      await writeFile(
+        configPath,
+        JSON.stringify({ extends: resolve("api-extractor-base.json") }),
+      );
+      await writeFile(join(root, "dist/index.d.ts"), declaration);
+      const config = ExtractorConfig.loadFileAndPrepare(configPath);
+      const reported: { id: string; logLevel: string }[] = [];
+      const result = Extractor.invoke(config, {
+        localBuild: true,
+        messageCallback: (message) => {
+          reported.push({ id: message.messageId, logLevel: message.logLevel });
+          message.handled = true;
+        },
+      });
+      assert.ok(
+        reported.some(
+          (message) => message.id === messageId && message.logLevel === "error",
+        ),
+        JSON.stringify(reported),
+      );
+      assert.equal(result.succeeded, false);
+      const report = await readFile(
+        join(root, "api-report/example.api.md"),
+        "utf8",
+      ).catch(() => "");
+      assert.doesNotMatch(report, new RegExp(messageId));
+    });
+  });
+}
+
+/**
+ * Package sources get API Extractor's rules while they are written, not only when the report
+ * runs. The fixture lints a real file inside a package, as the config's package-source glob expects.
+ */
+await test("package sources fail lint for API contract violations as they are written", async () => {
+  await fixture(async (root) => {
+    const pkg = join(root, "packages/example");
+    await mkdir(join(pkg, "src"), { recursive: true });
+    await writeFile(
+      join(pkg, "package.json"),
+      JSON.stringify({
+        name: "example",
+        version: "0.1.0",
+        types: "./dist/index.d.ts",
+      }),
+    );
+    await writeFile(
+      join(pkg, "api-extractor.json"),
+      JSON.stringify({ extends: resolve("api-extractor-base.json") }),
+    );
+    await writeFile(
+      join(pkg, "tsconfig.json"),
+      JSON.stringify({ extends: resolve("tsconfig.json"), include: ["src"] }),
+    );
+    const file = join(pkg, "src/index.ts");
+    await writeFile(
+      file,
+      [
+        "interface Hidden { value: string }",
+        "/** Greet someone. */",
+        "export function greet(): string { return 'hi'; }",
+        "/** Read a value. @public */",
+        "export function read(): Hidden { return { value: '' }; }",
+        // The plugin reads release tags of same-file declarations it can see;
+        // API Extractor's report covers exported references across modules.
+        "/** An unfinished shape. @beta */",
+        "interface Draft { name: string }",
+        "/** Produce one. @public */",
+        "export function make(): Draft { return { name: '' }; }",
+        "/** Pick one. @public @beta */",
+        "export function pick(): string { return ''; }",
+        "",
+      ].join("\n"),
+    );
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: resolve("eslint.config.ts"),
+    });
+    const [result] = await eslint.lintFiles([file]);
+    assert.ok(result);
+    for (const rule of [
+      "missing-release-tag",
+      "forgotten-export",
+      "incompatible-release-tags",
+      "extra-release-tag",
+    ]) {
+      assert.ok(
+        result.messages.some(
+          (message) =>
+            message.ruleId === `@api-extractor-tools/${rule}` &&
+            message.severity === 2,
+        ),
+        `${rule}: ${JSON.stringify(result.messages)}`,
+      );
+    }
+  });
+});

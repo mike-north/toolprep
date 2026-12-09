@@ -4,7 +4,8 @@
   "apiReport": {
     "enabled": true,
     "reportFolder": "<projectFolder>/api-report",
-    "reportTempFolder": "<projectFolder>/temp"
+    "reportTempFolder": "<projectFolder>/temp",
+    "includeForgottenExports": false
   },
   "docModel": {
     "enabled": true,
@@ -15,5 +16,68 @@
   },
   "tsdocMetadata": {
     "enabled": false
+  },
+  "messages": {
+    "compilerMessageReporting": {
+      "default": {
+        "logLevel": "error"
+      }
+    },
+    "extractorMessageReporting": {
+      "default": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-missing-release-tag": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-extra-release-tag": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-internal-missing-underscore": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-different-release-tags": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-internal-mixed-release-tag": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-incompatible-release-tags": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-forgotten-export": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-undocumented": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-unresolved-link": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-unresolved-inheritdoc-reference": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-unresolved-inheritdoc-base": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      }
+    },
+    "tsdocMessageReporting": {
+      "default": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      }
+    }
   }
 }

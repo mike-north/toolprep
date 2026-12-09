@@ -3,7 +3,8 @@
   "workspaces": {
     ".": {
       "entry": ["scripts/*.ts"],
-      "project": ["scripts/*.ts"]
+      "project": ["scripts/*.ts"],
+      "ignoreDependencies": ["@api-extractor-tools/eslint-plugin"]
     },
     "packages/*": {}
   }
