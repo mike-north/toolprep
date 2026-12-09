@@ -428,6 +428,11 @@ const apiContractViolations: readonly {
       "/** {@inheritDoc Missing} @public */\nexport declare function inherit(): string;\n",
   },
   {
+    messageId: "ae-unresolved-inheritdoc-base",
+    declaration:
+      "/** {@inheritDoc} @public */\nexport declare function inherit(): string;\n",
+  },
+  {
     messageId: "ae-undocumented",
     declaration:
       "/** A greeting. @public */\nexport interface Greeting { text: string }\n",

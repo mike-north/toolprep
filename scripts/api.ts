@@ -10,12 +10,14 @@
  */
 import { spawnSync } from "node:child_process";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   realpath,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +69,20 @@ function strictContractViolations(config: ExtractorConfig): string[] {
   if (!config.reportConfigs.some((report) => report.variant === "complete")) {
     violations.push(
       "apiReport.reportVariants must include complete, so alpha, beta and internal changes are reported",
+    );
+  }
+  // Reports are generated into the temp folder and promoted only after every check passes;
+  // a temp folder overlapping the reviewed one would let rejected output reach it directly
+  // and would make drift checks compare a report with itself.
+  const reviewed = resolve(config.reportFolder);
+  const generated = resolve(config.reportTempFolder);
+  if (
+    reviewed === generated ||
+    generated.startsWith(`${reviewed}${sep}`) ||
+    reviewed.startsWith(`${generated}${sep}`)
+  ) {
+    violations.push(
+      "apiReport.reportTempFolder must be separate from apiReport.reportFolder",
     );
   }
   if (config.apiReportIncludeForgottenExports) {
@@ -182,8 +198,13 @@ function mixedOverloadStages(entrypoint: string): string[] {
               : member.name;
       compare(`${name}.${memberName}`, member.declarations ?? [], stage);
     }
-    if (target.flags & ts.SymbolFlags.Class) {
-      // A class keeps its static members with its exports, apart from instance members.
+    if (
+      target.flags & ts.SymbolFlags.Class &&
+      !(target.flags & ts.SymbolFlags.Namespace)
+    ) {
+      // A class keeps its static members with its exports, apart from instance members. When
+      // a namespace merges into the class, the checker lists those static members among the
+      // namespace's exports, so the namespace pass below visits them once instead.
       for (const member of target.exports?.values() ?? []) {
         if (member.name !== "prototype") {
           compare(`${name}.${member.name}`, member.declarations ?? [], stage);
@@ -404,19 +425,37 @@ try {
         `${path} weakens the strict API contract:\n  ${weakened.join("\n  ")}`,
       );
     }
-    if (mode === "update") {
-      await mkdir(config.reportFolder, { recursive: true });
-    }
-    const result = Extractor.invoke(config, { localBuild: mode === "update" });
-    if (!result.succeeded) {
-      throw new Error(
-        `API report drift or extraction failure: ${pkg.packageJson.name}`,
-      );
-    }
     const mixed = mixedOverloadStages(entrypoint);
     if (mixed.length > 0) {
       throw new Error(
         `${pkg.packageJson.name} mixes release stages:\n  ${mixed.join("\n  ")}`,
+      );
+    }
+    // Extractor always runs as a non-local build, so it writes reports only to the temp
+    // folder and never touches the reviewed reports. In update mode a changed or missing
+    // report is expected rather than a failure; the new reports are copied into place only
+    // after every other check for the package has passed, so a rejected surface leaves none
+    // behind. In check mode Extractor's own advice names a local build, which this
+    // repository never runs, so the message is replaced with the command that updates.
+    const result = Extractor.invoke(config, {
+      localBuild: false,
+      messageCallback: (message) => {
+        if (message.messageId !== "console-api-report-not-copied") {
+          return;
+        }
+        message.handled = true;
+        if (mode === "update") {
+          message.logLevel = ExtractorLogLevel.None;
+        } else {
+          console.error(
+            `${pkg.packageJson.name}: the API report is missing or out of date; run pnpm build:docs and review the changes`,
+          );
+        }
+      },
+    });
+    if (!result.succeeded) {
+      throw new Error(
+        `API report drift or extraction failure: ${pkg.packageJson.name}`,
       );
     }
     await mkdir(join(pkg.dir, "temp"), { recursive: true });
@@ -438,9 +477,23 @@ try {
         throw new Error(run.stdout + run.stderr);
       }
       if (mode === "update") {
-        const { cp } = await import("node:fs/promises");
         await rm(output, { recursive: true, force: true });
         await cp(generated, output, { recursive: true });
+        await mkdir(config.reportFolder, { recursive: true });
+        for (const report of config.reportConfigs) {
+          const reviewed = join(config.reportFolder, report.fileName);
+          const fresh = await readFile(
+            join(config.reportTempFolder, report.fileName),
+            "utf8",
+          );
+          const current = await readFile(reviewed, "utf8").catch(() => null);
+          // Line endings alone are not a change; a checkout may normalize them.
+          const lf = (text: string) => text.replaceAll("\r\n", "\n");
+          if (current === null || lf(current) !== lf(fresh)) {
+            await writeFile(reviewed, fresh);
+            console.log(`Updated ${reviewed}; review and commit it.`);
+          }
+        }
       } else {
         const actual = await contents(output);
         const expected = await contents(generated);
