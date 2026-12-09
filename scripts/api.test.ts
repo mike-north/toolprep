@@ -1,6 +1,7 @@
 /** Future package APIs must produce reviewed reports and reproducible Markdown. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -616,6 +617,20 @@ await test("API rejects overloads of one function that mix release stages", asyn
     },
   );
   await strictWorkspace(
+    "/** A parser. @public */\nexport declare class Parser {}\n/** Parser helpers. @public */\nexport declare namespace Parser {\n  /** Parse text. */\n  function parse(text: string): string;\n  /** Parse bytes. @beta */\n  function parse(bytes: Uint8Array): string;\n}\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      const output = update.stdout + update.stderr;
+      assert.equal(
+        output.match(/Parser\.parse has overloads/g)?.length,
+        1,
+        `a class merged with a namespace reports each overload set once:\n${output}`,
+      );
+    },
+  );
+  await strictWorkspace(
     "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @public */\nexport declare function parse(bytes: Uint8Array): string;\n",
     {},
     (root) => {
@@ -695,4 +710,44 @@ await test("API rejects an export= entrypoint, whose surface would go unreported
       assert.match(update.stdout + update.stderr, /export =/);
     },
   );
+});
+
+/**
+ * `update` writes the reviewed report only once every check for the package has passed. A
+ * failed update must leave no new report behind and must not overwrite the existing one, or
+ * the author could commit a report for a surface the checks rejected.
+ */
+await test("a failed API update leaves the reviewed report untouched", async () => {
+  const mixed =
+    "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @beta */\nexport declare function parse(bytes: Uint8Array): string;\n";
+  const untagged =
+    "/** Return a greeting. */\nexport declare function greet(): string;\n";
+  for (const declaration of [mixed, untagged]) {
+    await strictWorkspace(declaration, {}, (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.equal(
+        existsSync(join(root, "packages/example/api-report/example.api.md")),
+        false,
+        "no report is created for a rejected surface",
+      );
+    });
+  }
+  await strictWorkspace(greeting, {}, (root) => {
+    const pkg = join(root, "packages/example");
+    const first = api(root, "update");
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    const reportPath = join(pkg, "api-report/example.api.md");
+    const reviewed = readFileSync(reportPath, "utf8");
+    for (const declaration of [mixed, untagged]) {
+      writeFileSync(join(pkg, "dist/index.d.ts"), declaration);
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.equal(
+        readFileSync(reportPath, "utf8"),
+        reviewed,
+        "the reviewed report keeps its last accepted content",
+      );
+    }
+  });
 });

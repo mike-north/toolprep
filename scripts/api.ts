@@ -10,6 +10,7 @@
  */
 import { spawnSync } from "node:child_process";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -183,9 +184,14 @@ function mixedOverloadStages(entrypoint: string): string[] {
       compare(`${name}.${memberName}`, member.declarations ?? [], stage);
     }
     if (target.flags & ts.SymbolFlags.Class) {
-      // A class keeps its static members with its exports, apart from instance members.
+      // A class keeps its static members with its exports, apart from instance members. A
+      // namespace merged into the class adds its own exports there too; those are visited
+      // below as namespace exports, so only members declared by the class are compared here.
       for (const member of target.exports?.values() ?? []) {
-        if (member.name !== "prototype") {
+        const declaredByClass = (member.declarations ?? []).some(
+          (declaration) => ts.isClassLike(declaration.parent),
+        );
+        if (member.name !== "prototype" && declaredByClass) {
           compare(`${name}.${member.name}`, member.declarations ?? [], stage);
         }
       }
@@ -404,19 +410,31 @@ try {
         `${path} weakens the strict API contract:\n  ${weakened.join("\n  ")}`,
       );
     }
-    if (mode === "update") {
-      await mkdir(config.reportFolder, { recursive: true });
-    }
-    const result = Extractor.invoke(config, { localBuild: mode === "update" });
-    if (!result.succeeded) {
-      throw new Error(
-        `API report drift or extraction failure: ${pkg.packageJson.name}`,
-      );
-    }
     const mixed = mixedOverloadStages(entrypoint);
     if (mixed.length > 0) {
       throw new Error(
         `${pkg.packageJson.name} mixes release stages:\n  ${mixed.join("\n  ")}`,
+      );
+    }
+    // Extractor always runs as a non-local build, so it writes reports only to the temp
+    // folder and never touches the reviewed reports. In update mode a changed or missing
+    // report is expected rather than a failure; the new reports are copied into place
+    // only after every check below has passed, so a rejected surface leaves none behind.
+    const result = Extractor.invoke(config, {
+      localBuild: false,
+      messageCallback: (message) => {
+        if (
+          mode === "update" &&
+          message.messageId === "console-api-report-not-copied"
+        ) {
+          message.logLevel = ExtractorLogLevel.None;
+          message.handled = true;
+        }
+      },
+    });
+    if (!result.succeeded) {
+      throw new Error(
+        `API report drift or extraction failure: ${pkg.packageJson.name}`,
       );
     }
     await mkdir(join(pkg.dir, "temp"), { recursive: true });
@@ -438,7 +456,18 @@ try {
         throw new Error(run.stdout + run.stderr);
       }
       if (mode === "update") {
-        const { cp } = await import("node:fs/promises");
+        await mkdir(config.reportFolder, { recursive: true });
+        for (const report of config.reportConfigs) {
+          await cp(
+            join(config.reportTempFolder, report.fileName),
+            join(config.reportFolder, report.fileName),
+          );
+        }
+        if (result.apiReportChanged) {
+          console.log(
+            `Updated the API report for ${pkg.packageJson.name}; review and commit it.`,
+          );
+        }
         await rm(output, { recursive: true, force: true });
         await cp(generated, output, { recursive: true });
       } else {
