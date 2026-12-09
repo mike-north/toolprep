@@ -522,3 +522,144 @@ await test("a newly added public workspace package is checked with no change out
     await rm(root, { recursive: true, force: true });
   }
 });
+
+/**
+ * Build a one-package workspace whose package extends the shared base, optionally with
+ * package-level overrides, and hand it to the scenario before removing it.
+ */
+async function strictWorkspace(
+  declaration: string,
+  overrides: Readonly<Record<string, unknown>>,
+  run: (root: string) => void,
+): Promise<void> {
+  await mkdir(".tmp", { recursive: true });
+  const root = await mkdtemp(resolve(".tmp/api-strict-"));
+  try {
+    const pkg = join(root, "packages/example");
+    await mkdir(join(pkg, "dist"), { recursive: true });
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "fixture", version: "0.0.0", private: true }),
+    );
+    await writeFile(
+      join(root, "pnpm-workspace.yaml"),
+      "packages:\n  - packages/*\n",
+    );
+    await copyFile(
+      "api-extractor-base.json",
+      join(root, "api-extractor-base.json"),
+    );
+    await symlink(resolve("node_modules"), join(root, "node_modules"));
+    await writeFile(
+      join(pkg, "package.json"),
+      JSON.stringify({
+        name: "example",
+        version: "0.1.0",
+        types: "./dist/index.d.ts",
+      }),
+    );
+    await writeFile(
+      join(pkg, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["dist/*.d.ts"],
+      }),
+    );
+    await writeFile(
+      join(pkg, "api-extractor.json"),
+      JSON.stringify({
+        extends: "../../api-extractor-base.json",
+        ...overrides,
+      }),
+    );
+    await writeFile(join(pkg, "dist/index.d.ts"), declaration);
+    run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const greeting =
+  "/** Return a greeting. @public */\nexport declare function greet(): string;\n";
+
+/**
+ * API Extractor reports mixed tags on merged declarations but deliberately lets function and
+ * method overloads carry different release tags unless one is internal. Mixing release stages
+ * is forbidden here, so overloads of one item must share a stage too.
+ */
+await test("API rejects overloads of one function that mix release stages", async () => {
+  await strictWorkspace(
+    "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @beta */\nexport declare function parse(bytes: Uint8Array): string;\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(update.stdout + update.stderr, /parse.*@public.*@beta/s);
+    },
+  );
+  await strictWorkspace(
+    "/** A parser. @public */\nexport declare class Parser {\n  /** Parse text. */\n  parse(text: string): string;\n  /** Parse bytes. @alpha */\n  parse(bytes: Uint8Array): string;\n}\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(update.stdout + update.stderr, /Parser\.parse/);
+    },
+  );
+  await strictWorkspace(
+    "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @public */\nexport declare function parse(bytes: Uint8Array): string;\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.equal(update.status, 0, update.stdout + update.stderr);
+    },
+  );
+});
+
+/**
+ * A package config extends the base, but extension alone would let it lower any message.
+ * The strict contract belongs to the repository, so a package cannot weaken it locally.
+ */
+const weakenings: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
+  {
+    "a silenced extractor message": {
+      messages: {
+        extractorMessageReporting: {
+          "ae-missing-release-tag": { logLevel: "none" },
+        },
+      },
+    },
+    "a warning-level default": {
+      messages: {
+        tsdocMessageReporting: { default: { logLevel: "warning" } },
+      },
+    },
+    "a message absorbed into the report": {
+      messages: {
+        extractorMessageReporting: {
+          "ae-forgotten-export": {
+            logLevel: "error",
+            addToApiReportFile: true,
+          },
+        },
+      },
+    },
+    "forgotten exports in the report": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/temp",
+        includeForgottenExports: true,
+      },
+    },
+  };
+
+for (const [name, overrides] of Object.entries(weakenings)) {
+  await test(`API rejects a package config with ${name}`, async () => {
+    await strictWorkspace(greeting, overrides, (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(update.stdout + update.stderr, /strict API contract/);
+    });
+  });
+}

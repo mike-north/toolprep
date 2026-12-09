@@ -20,7 +20,12 @@ import {
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPackages } from "@manypkg/get-packages";
-import { Extractor, ExtractorConfig } from "@microsoft/api-extractor";
+import ts from "typescript";
+import {
+  Extractor,
+  ExtractorConfig,
+  ExtractorLogLevel,
+} from "@microsoft/api-extractor";
 
 /** Read a complete generated directory so extra stale pages fail checks too. */
 async function contents(root: string): Promise<Record<string, string>> {
@@ -43,6 +48,140 @@ async function contents(root: string): Promise<Record<string, string>> {
 /** Dictionary checks keep manifest routing untrusted until its shape is known. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Message categories in API Extractor's configuration, each with a default and per-ID entries. */
+const messageCategories = [
+  "compilerMessageReporting",
+  "extractorMessageReporting",
+  "tsdocMessageReporting",
+] as const;
+
+/**
+ * The repository's strict API contract as it must survive in every prepared package config:
+ * every message is an error that is never absorbed into the report, and forgotten exports are
+ * never listed in the report. A package may extend the base but cannot weaken it.
+ */
+function strictContractViolations(config: ExtractorConfig): string[] {
+  const violations: string[] = [];
+  if (config.apiReportIncludeForgottenExports) {
+    violations.push("apiReport.includeForgottenExports must be false");
+  }
+  for (const category of messageCategories) {
+    const reporting = config.messages[category];
+    if (reporting === undefined) {
+      violations.push(`messages.${category} must be configured`);
+      continue;
+    }
+    if (reporting.default === undefined) {
+      violations.push(`messages.${category}.default must be configured`);
+    }
+    for (const [id, rule] of Object.entries(reporting)) {
+      if (rule.logLevel !== ExtractorLogLevel.Error) {
+        violations.push(`messages.${category}.${id} must log at error`);
+      }
+      if (rule.addToApiReportFile === true) {
+        violations.push(
+          `messages.${category}.${id} must not be added to the report`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+/** The TSDoc release tags, which mark an API item's stage. */
+const releaseTags = new Set(["public", "beta", "alpha", "internal"]);
+
+/** A declaration's own release tag, if its doc comment states one. */
+function ownReleaseTag(declaration: ts.Declaration): string | undefined {
+  return ts
+    .getJSDocTags(declaration)
+    .map((tag) => tag.tagName.text)
+    .find((name) => releaseTags.has(name));
+}
+
+/**
+ * API Extractor lets overloads of one function or method carry different release tags unless
+ * one of them is internal, and its doc model drops alpha and internal methods, so neither can
+ * show the mix. Mixing release stages is forbidden here, so this reads the declaration
+ * entrypoint with the TypeScript checker and compares the effective stage of every overload of
+ * each exported function and of each method, constructor, call or construct signature on an
+ * exported class, interface or namespace. A member without its own tag takes its container's.
+ */
+function mixedOverloadStages(entrypoint: string): string[] {
+  const program = ts.createProgram([entrypoint], {
+    strict: true,
+    noEmit: true,
+  });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(entrypoint);
+  const module = source && checker.getSymbolAtLocation(source);
+  if (module === undefined) {
+    throw new Error(`Cannot read the declaration entrypoint ${entrypoint}`);
+  }
+  const problems: string[] = [];
+  const seen = new Set<ts.Symbol>();
+  const compare = (
+    name: string,
+    declarations: readonly ts.Declaration[],
+    inherited: string | undefined,
+  ) => {
+    const overloads = declarations.filter(
+      (declaration) =>
+        ts.isFunctionDeclaration(declaration) ||
+        ts.isMethodDeclaration(declaration) ||
+        ts.isMethodSignature(declaration) ||
+        ts.isConstructorDeclaration(declaration) ||
+        ts.isCallSignatureDeclaration(declaration) ||
+        ts.isConstructSignatureDeclaration(declaration),
+    );
+    const stages = new Set(
+      overloads.map(
+        (declaration) => ownReleaseTag(declaration) ?? inherited ?? "untagged",
+      ),
+    );
+    if (overloads.length > 1 && stages.size > 1) {
+      problems.push(
+        `${name} has overloads at different release stages: ${[...stages].map((stage) => `@${stage}`).join(", ")}`,
+      );
+    }
+  };
+  const visit = (symbol: ts.Symbol, name: string, inherited?: string) => {
+    const target =
+      symbol.flags & ts.SymbolFlags.Alias
+        ? checker.getAliasedSymbol(symbol)
+        : symbol;
+    if (seen.has(target)) {
+      return;
+    }
+    seen.add(target);
+    const declarations = target.declarations ?? [];
+    const stage =
+      declarations.map(ownReleaseTag).find((tag) => tag !== undefined) ??
+      inherited;
+    compare(name, declarations, inherited);
+    for (const member of target.members?.values() ?? []) {
+      const memberName =
+        member.escapedName === ts.InternalSymbolName.Constructor
+          ? "constructor"
+          : member.escapedName === ts.InternalSymbolName.Call
+            ? "(call)"
+            : member.escapedName === ts.InternalSymbolName.New
+              ? "(new)"
+              : member.name;
+      compare(`${name}.${memberName}`, member.declarations ?? [], stage);
+    }
+    if (target.flags & ts.SymbolFlags.Namespace) {
+      for (const exported of checker.getExportsOfModule(target)) {
+        visit(exported, `${name}.${exported.name}`, stage);
+      }
+    }
+  };
+  for (const exported of checker.getExportsOfModule(module)) {
+    visit(exported, exported.name);
+  }
+  return problems;
 }
 
 /** Only explicit package-local .d.ts paths are supported; no JS-to-types inference. */
@@ -241,6 +380,12 @@ try {
         `${path} must enable API reports and the documentation model`,
       );
     }
+    const weakened = strictContractViolations(config);
+    if (weakened.length > 0) {
+      throw new Error(
+        `${path} weakens the strict API contract:\n  ${weakened.join("\n  ")}`,
+      );
+    }
     if (mode === "update") {
       await mkdir(config.reportFolder, { recursive: true });
     }
@@ -248,6 +393,12 @@ try {
     if (!result.succeeded) {
       throw new Error(
         `API report drift or extraction failure: ${pkg.packageJson.name}`,
+      );
+    }
+    const mixed = mixedOverloadStages(entrypoint);
+    if (mixed.length > 0) {
+      throw new Error(
+        `${pkg.packageJson.name} mixes release stages:\n  ${mixed.join("\n  ")}`,
       );
     }
     await mkdir(join(pkg.dir, "temp"), { recursive: true });

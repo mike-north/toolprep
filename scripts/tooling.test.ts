@@ -413,6 +413,21 @@ const apiContractViolations: readonly {
       "/** Parse text. @public */\nexport declare function _parse(text: string): string;\n/** Parse bytes. @internal */\nexport declare function _parse(bytes: Uint8Array): string;\n",
   },
   {
+    messageId: "ae-extra-release-tag",
+    declaration:
+      "/** Pick one. @public @beta */\nexport declare function pick(): string;\n",
+  },
+  {
+    messageId: "ae-unresolved-link",
+    declaration:
+      "/** Like {@link Missing}. @public */\nexport declare function like(): string;\n",
+  },
+  {
+    messageId: "ae-unresolved-inheritdoc-reference",
+    declaration:
+      "/** {@inheritDoc Missing} @public */\nexport declare function inherit(): string;\n",
+  },
+  {
     messageId: "ae-undocumented",
     declaration:
       "/** A greeting. @public */\nexport interface Greeting { text: string }\n",
@@ -468,7 +483,7 @@ for (const { messageId, declaration } of apiContractViolations) {
 
 /**
  * Package sources get API Extractor's rules while they are written, not only when the report
- * runs. The fixture lints a real file so rule discovery finds the package's api-extractor.json.
+ * runs. The fixture lints a real file inside a package, as the config's package-source glob expects.
  */
 await test("package sources fail lint for API contract violations as they are written", async () => {
   await fixture(async (root) => {

@@ -19,10 +19,15 @@
   },
   "messages": {
     "compilerMessageReporting": {
-      "default": { "logLevel": "error" }
+      "default": {
+        "logLevel": "error"
+      }
     },
     "extractorMessageReporting": {
-      "default": { "logLevel": "error", "addToApiReportFile": false },
+      "default": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
       "ae-missing-release-tag": {
         "logLevel": "error",
         "addToApiReportFile": false
@@ -58,10 +63,21 @@
       "ae-unresolved-link": {
         "logLevel": "error",
         "addToApiReportFile": false
+      },
+      "ae-unresolved-inheritdoc-reference": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      },
+      "ae-unresolved-inheritdoc-base": {
+        "logLevel": "error",
+        "addToApiReportFile": false
       }
     },
     "tsdocMessageReporting": {
-      "default": { "logLevel": "error", "addToApiReportFile": false }
+      "default": {
+        "logLevel": "error",
+        "addToApiReportFile": false
+      }
     }
   }
 }
