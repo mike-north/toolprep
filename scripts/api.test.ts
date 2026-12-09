@@ -631,6 +631,20 @@ await test("API rejects overloads of one function that mix release stages", asyn
     },
   );
   await strictWorkspace(
+    "/** A parser. @public */\nexport declare class Parser {\n  /** Parse text. */\n  static parse(text: string): string;\n  /** Parse bytes. @beta */\n  static parse(bytes: Uint8Array): string;\n}\n/** Parser helpers. @public */\nexport declare namespace Parser {\n  /** The parser version. */\n  const version: string;\n}\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      const output = update.stdout + update.stderr;
+      assert.equal(
+        output.match(/Parser\.parse has overloads/g)?.length,
+        1,
+        `static overloads on a class merged with a namespace are reported once:\n${output}`,
+      );
+    },
+  );
+  await strictWorkspace(
     "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @public */\nexport declare function parse(bytes: Uint8Array): string;\n",
     {},
     (root) => {
@@ -674,6 +688,20 @@ const weakenings: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
         reportFolder: "<projectFolder>/api-report",
         reportTempFolder: "<projectFolder>/temp",
         reportVariants: ["public"],
+      },
+    },
+    "a report temp folder that is the reviewed report folder": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/api-report",
+      },
+    },
+    "a report temp folder inside the reviewed report folder": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/api-report/temp",
       },
     },
     "forgotten exports in the report": {
@@ -739,6 +767,8 @@ await test("a failed API update leaves the reviewed report untouched", async () 
     assert.equal(first.status, 0, first.stdout + first.stderr);
     const reportPath = join(pkg, "api-report/example.api.md");
     const reviewed = readFileSync(reportPath, "utf8");
+    const pagePath = join(pkg, "docs/api/example.greet.md");
+    const page = readFileSync(pagePath, "utf8");
     for (const declaration of [mixed, untagged]) {
       writeFileSync(join(pkg, "dist/index.d.ts"), declaration);
       const update = api(root, "update");
@@ -747,6 +777,11 @@ await test("a failed API update leaves the reviewed report untouched", async () 
         readFileSync(reportPath, "utf8"),
         reviewed,
         "the reviewed report keeps its last accepted content",
+      );
+      assert.equal(
+        readFileSync(pagePath, "utf8"),
+        page,
+        "the generated documentation keeps its last accepted content",
       );
     }
   });
