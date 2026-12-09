@@ -11,6 +11,7 @@
 import { spawnSync } from "node:child_process";
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -78,11 +79,13 @@ const messageCategories = [
 /**
  * The folder a path names on disk, for comparing folders rather than spellings. Symlinks in
  * the part that exists are resolved; a part that does not exist yet is appended as written,
- * because Extractor and the update step create it there. The result is lower-cased: macOS and
- * Windows contributors usually have case-insensitive file systems, where two spellings that
- * differ only in case are one folder, so they are treated as one folder everywhere.
+ * because Extractor and the update step create it there. A dangling symlink is rejected, since
+ * the folder it will name depends on a target that is not there to check. The result is
+ * lower-cased: macOS and Windows contributors usually have case-insensitive file systems, where
+ * two spellings that differ only in case are one folder, so they are treated as one folder
+ * everywhere. `setting` names the configuration value in error messages.
  */
-async function onDisk(path: string): Promise<string> {
+async function onDisk(path: string, setting: string): Promise<string> {
   const missing: string[] = [];
   let existing = resolve(path);
   for (;;) {
@@ -90,12 +93,19 @@ async function onDisk(path: string): Promise<string> {
       const real = await realpath(existing);
       return join(real, ...missing).toLowerCase();
     } catch (error) {
+      const code =
+        error instanceof Error && "code" in error ? error.code : undefined;
       const parent = dirname(existing);
-      if (
-        parent === existing ||
-        !(error instanceof Error && "code" in error && error.code === "ENOENT")
-      ) {
-        throw error;
+      if (code !== "ENOENT" || parent === existing) {
+        throw new Error(
+          `${setting} (${path}) cannot be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      const link = await lstat(existing).catch(() => null);
+      if (link?.isSymbolicLink() === true) {
+        throw new Error(
+          `${setting} (${path}) passes through a dangling symlink: ${existing}`,
+        );
       }
       missing.unshift(basename(existing));
       existing = parent;
@@ -103,9 +113,14 @@ async function onDisk(path: string): Promise<string> {
   }
 }
 
+/** Whether `child` is a folder strictly inside `parent`, including when parent is a root. */
+function inside(child: string, parent: string): boolean {
+  return child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
+}
+
 /** Whether two on-disk folders are the same folder or one contains the other. */
 function overlaps(a: string, b: string): boolean {
-  return a === b || a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`);
+  return a === b || inside(a, b) || inside(b, a);
 }
 
 /**
@@ -128,9 +143,15 @@ async function strictContractViolations(
   // and would make drift checks compare a report with itself. Generated documentation is
   // replaced wholesale on update and compared file by file on check, so neither report
   // folder may sit inside or around it either.
-  const reviewed = await onDisk(config.reportFolder);
-  const generated = await onDisk(config.reportTempFolder);
-  const documentation = await onDisk(join(packageFolder, "docs/api"));
+  const reviewed = await onDisk(config.reportFolder, "apiReport.reportFolder");
+  const generated = await onDisk(
+    config.reportTempFolder,
+    "apiReport.reportTempFolder",
+  );
+  const documentation = await onDisk(
+    join(packageFolder, "docs/api"),
+    "the generated docs/api folder",
+  );
   if (overlaps(reviewed, generated)) {
     violations.push(
       "apiReport.reportTempFolder must be separate from apiReport.reportFolder",
