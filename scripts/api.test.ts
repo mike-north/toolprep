@@ -1,7 +1,14 @@
 /** Future package APIs must produce reviewed reports and reproducible Markdown. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -11,7 +18,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, parse, resolve } from "node:path";
 import { test } from "node:test";
 
 /** Drive the repository entrypoint against isolated packages, never a product placeholder. */
@@ -704,6 +711,28 @@ const weakenings: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
         reportTempFolder: "<projectFolder>/api-report/temp",
       },
     },
+    "a report temp folder that differs from the reviewed one only in letter case":
+      {
+        apiReport: {
+          enabled: true,
+          reportFolder: "<projectFolder>/api-report",
+          reportTempFolder: "<projectFolder>/API-Report",
+        },
+      },
+    "a report temp folder inside the generated documentation": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/docs/api/temp",
+      },
+    },
+    "a reviewed report folder inside the generated documentation": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/docs/api/reports",
+        reportTempFolder: "<projectFolder>/temp",
+      },
+    },
     "forgotten exports in the report": {
       apiReport: {
         enabled: true,
@@ -723,6 +752,125 @@ for (const [name, overrides] of Object.entries(weakenings)) {
     });
   });
 }
+
+/**
+ * The separation of reviewed and generated folders holds for the folders on disk, not for
+ * their spelling: a symlink that leads the temp folder into the reviewed one would let
+ * rejected output reach reviewed reports just as a nested path would.
+ */
+await test("API rejects a report temp folder that is a symlink to the reviewed report folder", async () => {
+  await strictWorkspace(
+    greeting,
+    {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/report-temp",
+      },
+    },
+    (root) => {
+      const pkg = join(root, "packages/example");
+      mkdirSync(join(pkg, "api-report"));
+      symlinkSync(join(pkg, "api-report"), join(pkg, "report-temp"));
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(
+        update.stdout + update.stderr,
+        /reportTempFolder must be separate from apiReport\.reportFolder/,
+      );
+    },
+  );
+});
+
+/**
+ * A symlink whose target does not exist yet names no folder that can be compared; the
+ * folder it ends up naming depends on what is created later, so it is rejected outright.
+ */
+await test("API rejects a report temp folder behind a dangling symlink", async () => {
+  for (const reportTempFolder of [
+    "<projectFolder>/report-temp",
+    "<projectFolder>/report-temp/nested",
+  ]) {
+    await strictWorkspace(
+      greeting,
+      {
+        apiReport: {
+          enabled: true,
+          reportFolder: "<projectFolder>/api-report",
+          reportTempFolder,
+        },
+      },
+      (root) => {
+        const pkg = join(root, "packages/example");
+        symlinkSync(join(pkg, "api-report"), join(pkg, "report-temp"));
+        const update = api(root, "update");
+        assert.notEqual(update.status, 0);
+        assert.match(
+          update.stdout + update.stderr,
+          /reportTempFolder .*dangling symlink/,
+        );
+      },
+    );
+  }
+});
+
+/** A file system root contains every folder, so it overlaps the reviewed one too. */
+await test("API rejects a report temp folder at the file system root", async () => {
+  await strictWorkspace(
+    greeting,
+    {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: parse(resolve(".")).root,
+        // A second violation keeps Extractor from ever writing to the root, even if the
+        // folder check this test covers regressed; violations are reported together.
+        includeForgottenExports: true,
+      },
+    },
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(
+        update.stdout + update.stderr,
+        /reportTempFolder must be separate from apiReport\.reportFolder/,
+      );
+    },
+  );
+});
+
+/**
+ * A checkout may convert line endings (Git's autocrlf or text normalization), which changes no
+ * content. API Documenter writes CRLF, so a checkout that normalizes to LF is the usual case;
+ * neither direction may read as drift in reviewed reports or generated documentation.
+ */
+await test("API checks treat line-ending conversions of reports and documentation as unchanged", async () => {
+  for (const ending of ["\n", "\r\n"]) {
+    await strictWorkspace(greeting, {}, (root) => {
+      const pkg = join(root, "packages/example");
+      const update = api(root, "update");
+      assert.equal(update.status, 0, update.stdout + update.stderr);
+      const files = [
+        join(pkg, "api-report/example.api.md"),
+        ...readdirSync(join(pkg, "docs/api")).map((name) =>
+          join(pkg, "docs/api", name),
+        ),
+      ];
+      for (const file of files) {
+        writeFileSync(
+          file,
+          readFileSync(file, "utf8").replaceAll(/\r?\n/g, ending),
+        );
+      }
+      const check = api(root, "check");
+      assert.equal(
+        check.status,
+        0,
+        `${JSON.stringify(ending)}: ${check.stdout}${check.stderr}`,
+      );
+    });
+  }
+});
 
 /**
  * An `export =` entrypoint gives API Extractor no named exports to report, so the whole
