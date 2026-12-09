@@ -101,7 +101,18 @@ async function onDisk(path: string, setting: string): Promise<string> {
           `${setting} (${path}) cannot be resolved: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      const link = await lstat(existing).catch(() => null);
+      const link = await lstat(existing).catch((failure: unknown) => {
+        if (
+          failure instanceof Error &&
+          "code" in failure &&
+          failure.code === "ENOENT"
+        ) {
+          return null;
+        }
+        throw new Error(
+          `${setting} (${path}) cannot be resolved: ${failure instanceof Error ? failure.message : String(failure)}`,
+        );
+      });
       if (link?.isSymbolicLink() === true) {
         throw new Error(
           `${setting} (${path}) passes through a dangling symlink: ${existing}`,

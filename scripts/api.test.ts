@@ -787,26 +787,31 @@ await test("API rejects a report temp folder that is a symlink to the reviewed r
  * folder it ends up naming depends on what is created later, so it is rejected outright.
  */
 await test("API rejects a report temp folder behind a dangling symlink", async () => {
-  await strictWorkspace(
-    greeting,
-    {
-      apiReport: {
-        enabled: true,
-        reportFolder: "<projectFolder>/api-report",
-        reportTempFolder: "<projectFolder>/report-temp",
+  for (const reportTempFolder of [
+    "<projectFolder>/report-temp",
+    "<projectFolder>/report-temp/nested",
+  ]) {
+    await strictWorkspace(
+      greeting,
+      {
+        apiReport: {
+          enabled: true,
+          reportFolder: "<projectFolder>/api-report",
+          reportTempFolder,
+        },
       },
-    },
-    (root) => {
-      const pkg = join(root, "packages/example");
-      symlinkSync(join(pkg, "api-report"), join(pkg, "report-temp"));
-      const update = api(root, "update");
-      assert.notEqual(update.status, 0);
-      assert.match(
-        update.stdout + update.stderr,
-        /reportTempFolder .*dangling symlink/,
-      );
-    },
-  );
+      (root) => {
+        const pkg = join(root, "packages/example");
+        symlinkSync(join(pkg, "api-report"), join(pkg, "report-temp"));
+        const update = api(root, "update");
+        assert.notEqual(update.status, 0);
+        assert.match(
+          update.stdout + update.stderr,
+          /reportTempFolder .*dangling symlink/,
+        );
+      },
+    );
+  }
 });
 
 /** A file system root contains every folder, so it overlaps the reviewed one too. */
@@ -818,6 +823,9 @@ await test("API rejects a report temp folder at the file system root", async () 
         enabled: true,
         reportFolder: "<projectFolder>/api-report",
         reportTempFolder: parse(resolve(".")).root,
+        // A second violation keeps Extractor from ever writing to the root, even if the
+        // folder check this test covers regressed; violations are reported together.
+        includeForgottenExports: true,
       },
     },
     (root) => {
