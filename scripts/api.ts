@@ -64,6 +64,11 @@ const messageCategories = [
  */
 function strictContractViolations(config: ExtractorConfig): string[] {
   const violations: string[] = [];
+  if (!config.reportConfigs.some((report) => report.variant === "complete")) {
+    violations.push(
+      "apiReport.reportVariants must include complete, so alpha, beta and internal changes are reported",
+    );
+  }
   if (config.apiReportIncludeForgottenExports) {
     violations.push("apiReport.includeForgottenExports must be false");
   }
@@ -106,7 +111,7 @@ function ownReleaseTag(declaration: ts.Declaration): string | undefined {
  * one of them is internal, and its doc model drops alpha and internal methods, so neither can
  * show the mix. Mixing release stages is forbidden here, so this reads the declaration
  * entrypoint with the TypeScript checker and compares the effective stage of every overload of
- * each exported function and of each method, constructor, call or construct signature on an
+ * each exported function and of each method (static or instance), constructor, call or construct signature on an
  * exported class, interface or namespace. A member without its own tag takes its container's.
  */
 function mixedOverloadStages(entrypoint: string): string[] {
@@ -119,6 +124,11 @@ function mixedOverloadStages(entrypoint: string): string[] {
   const module = source && checker.getSymbolAtLocation(source);
   if (module === undefined) {
     throw new Error(`Cannot read the declaration entrypoint ${entrypoint}`);
+  }
+  if (module.exports?.has(ts.InternalSymbolName.ExportEquals)) {
+    throw new Error(
+      `${entrypoint} uses export =, which API Extractor cannot report; use named exports`,
+    );
   }
   const problems: string[] = [];
   const seen = new Set<ts.Symbol>();
@@ -171,6 +181,14 @@ function mixedOverloadStages(entrypoint: string): string[] {
               ? "(new)"
               : member.name;
       compare(`${name}.${memberName}`, member.declarations ?? [], stage);
+    }
+    if (target.flags & ts.SymbolFlags.Class) {
+      // A class keeps its static members with its exports, apart from instance members.
+      for (const member of target.exports?.values() ?? []) {
+        if (member.name !== "prototype") {
+          compare(`${name}.${member.name}`, member.declarations ?? [], stage);
+        }
+      }
     }
     if (target.flags & ts.SymbolFlags.Namespace) {
       for (const exported of checker.getExportsOfModule(target)) {

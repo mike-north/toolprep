@@ -607,6 +607,15 @@ await test("API rejects overloads of one function that mix release stages", asyn
     },
   );
   await strictWorkspace(
+    "/** A parser. @public */\nexport declare class Parser {\n  /** Parse text. */\n  static parse(text: string): string;\n  /** Parse bytes. @beta */\n  static parse(bytes: Uint8Array): string;\n}\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0, "static overloads count too");
+      assert.match(update.stdout + update.stderr, /Parser\.parse/);
+    },
+  );
+  await strictWorkspace(
     "/** Parse text. @public */\nexport declare function parse(text: string): string;\n/** Parse bytes. @public */\nexport declare function parse(bytes: Uint8Array): string;\n",
     {},
     (root) => {
@@ -644,6 +653,14 @@ const weakenings: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
         },
       },
     },
+    "a report without the complete variant": {
+      apiReport: {
+        enabled: true,
+        reportFolder: "<projectFolder>/api-report",
+        reportTempFolder: "<projectFolder>/temp",
+        reportVariants: ["public"],
+      },
+    },
     "forgotten exports in the report": {
       apiReport: {
         enabled: true,
@@ -663,3 +680,19 @@ for (const [name, overrides] of Object.entries(weakenings)) {
     });
   });
 }
+
+/**
+ * An `export =` entrypoint gives API Extractor no named exports to report, so the whole
+ * surface would escape the report and every rule above. It is rejected outright.
+ */
+await test("API rejects an export= entrypoint, whose surface would go unreported", async () => {
+  await strictWorkspace(
+    "/** Parse text. @public */\ndeclare function parse(text: string): string;\nexport = parse;\n",
+    {},
+    (root) => {
+      const update = api(root, "update");
+      assert.notEqual(update.status, 0);
+      assert.match(update.stdout + update.stderr, /export =/);
+    },
+  );
+});
