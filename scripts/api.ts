@@ -19,7 +19,15 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPackages } from "@manypkg/get-packages";
 import ts from "typescript";
@@ -29,7 +37,10 @@ import {
   ExtractorLogLevel,
 } from "@microsoft/api-extractor";
 
-/** Read a complete generated directory so extra stale pages fail checks too. */
+/**
+ * Read a complete generated directory so extra stale pages fail checks too. Line endings are
+ * read as LF: a checkout may convert them (Git's autocrlf), which changes no content.
+ */
 async function contents(root: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -39,12 +50,17 @@ async function contents(root: string): Promise<Record<string, string>> {
         result[`${entry.name}/${name}`] = text;
       }
     } else if (entry.isFile()) {
-      result[entry.name] = await readFile(path, "utf8");
+      result[entry.name] = lf(await readFile(path, "utf8"));
     } else {
       throw new Error(`API documentation must contain ordinary files: ${path}`);
     }
   }
   return result;
+}
+
+/** Text with CRLF line endings read as LF, so a converting checkout is not a change. */
+function lf(text: string): string {
+  return text.replaceAll("\r\n", "\n");
 }
 
 /** Dictionary checks keep manifest routing untrusted until its shape is known. */
@@ -60,11 +76,47 @@ const messageCategories = [
 ] as const;
 
 /**
+ * The folder a path names on disk, for comparing folders rather than spellings. Symlinks in
+ * the part that exists are resolved; a part that does not exist yet is appended as written,
+ * because Extractor and the update step create it there. The result is lower-cased: macOS and
+ * Windows contributors usually have case-insensitive file systems, where two spellings that
+ * differ only in case are one folder, so they are treated as one folder everywhere.
+ */
+async function onDisk(path: string): Promise<string> {
+  const missing: string[] = [];
+  let existing = resolve(path);
+  for (;;) {
+    try {
+      const real = await realpath(existing);
+      return join(real, ...missing).toLowerCase();
+    } catch (error) {
+      const parent = dirname(existing);
+      if (
+        parent === existing ||
+        !(error instanceof Error && "code" in error && error.code === "ENOENT")
+      ) {
+        throw error;
+      }
+      missing.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+/** Whether two on-disk folders are the same folder or one contains the other. */
+function overlaps(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`);
+}
+
+/**
  * The repository's strict API contract as it must survive in every prepared package config:
  * every message is an error that is never absorbed into the report, and forgotten exports are
  * never listed in the report. A package may extend the base but cannot weaken it.
  */
-function strictContractViolations(config: ExtractorConfig): string[] {
+async function strictContractViolations(
+  config: ExtractorConfig,
+  packageFolder: string,
+): Promise<string[]> {
   const violations: string[] = [];
   if (!config.reportConfigs.some((report) => report.variant === "complete")) {
     violations.push(
@@ -73,16 +125,25 @@ function strictContractViolations(config: ExtractorConfig): string[] {
   }
   // Reports are generated into the temp folder and promoted only after every check passes;
   // a temp folder overlapping the reviewed one would let rejected output reach it directly
-  // and would make drift checks compare a report with itself.
-  const reviewed = resolve(config.reportFolder);
-  const generated = resolve(config.reportTempFolder);
-  if (
-    reviewed === generated ||
-    generated.startsWith(`${reviewed}${sep}`) ||
-    reviewed.startsWith(`${generated}${sep}`)
-  ) {
+  // and would make drift checks compare a report with itself. Generated documentation is
+  // replaced wholesale on update and compared file by file on check, so neither report
+  // folder may sit inside or around it either.
+  const reviewed = await onDisk(config.reportFolder);
+  const generated = await onDisk(config.reportTempFolder);
+  const documentation = await onDisk(join(packageFolder, "docs/api"));
+  if (overlaps(reviewed, generated)) {
     violations.push(
       "apiReport.reportTempFolder must be separate from apiReport.reportFolder",
+    );
+  }
+  if (overlaps(reviewed, documentation)) {
+    violations.push(
+      "apiReport.reportFolder must be separate from the generated docs/api folder",
+    );
+  }
+  if (overlaps(generated, documentation)) {
+    violations.push(
+      "apiReport.reportTempFolder must be separate from the generated docs/api folder",
     );
   }
   if (config.apiReportIncludeForgottenExports) {
@@ -419,7 +480,7 @@ try {
         `${path} must enable API reports and the documentation model`,
       );
     }
-    const weakened = strictContractViolations(config);
+    const weakened = await strictContractViolations(config, pkg.dir);
     if (weakened.length > 0) {
       throw new Error(
         `${path} weakens the strict API contract:\n  ${weakened.join("\n  ")}`,
@@ -488,7 +549,6 @@ try {
           );
           const current = await readFile(reviewed, "utf8").catch(() => null);
           // Line endings alone are not a change; a checkout may normalize them.
-          const lf = (text: string) => text.replaceAll("\r\n", "\n");
           if (current === null || lf(current) !== lf(fresh)) {
             await writeFile(reviewed, fresh);
             console.log(`Updated ${reviewed}; review and commit it.`);
