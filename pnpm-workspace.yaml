@@ -1,4 +1,4 @@
 packages:
   - packages/*
 minimumReleaseAgeExclude:
-  - "@api-extractor-tools/eslint-plugin@1.0.1"
+  - "@api-extractor-tools/eslint-plugin@0.2.0"
