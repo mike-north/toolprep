@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@api-extractor-tools/eslint-plugin':
-        specifier: 0.2.0
-        version: 0.2.0(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+        specifier: 0.3.0
+        version: 0.3.0(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
       '@changesets/assemble-release-plan':
         specifier: 7.0.0
         version: 7.0.0
@@ -74,8 +74,8 @@ importers:
 
 packages:
 
-  '@api-extractor-tools/eslint-plugin@0.2.0':
-    resolution: {integrity: sha512-L4echLAooblPSbhR54eDvOaAQUvMTbbJPnogo4M/FU/nyJh8OZtwMaHhZSAp+J9M8Ku12vPyax2VbAMhAvkDYQ==}
+  '@api-extractor-tools/eslint-plugin@0.3.0':
+    resolution: {integrity: sha512-IAmijAOBnVat8WrZ9saVHG1/tIBpdvJdcjLsL/KKa6GykXjT6NF++6Tg6/c1Pdcjw7YjmKC/P6oG1uIU6Aivbg==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
     peerDependencies:
       eslint: ^8.57.0 || ^9.0.0
@@ -1250,7 +1250,7 @@ packages:
 
 snapshots:
 
-  '@api-extractor-tools/eslint-plugin@0.2.0(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)':
+  '@api-extractor-tools/eslint-plugin@0.3.0(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)':
     dependencies:
       '@microsoft/tsdoc': 0.15.1
       '@typescript-eslint/utils': 8.72.1(eslint@9.39.5(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
